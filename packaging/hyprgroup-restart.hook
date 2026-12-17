@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = hyprgroup
+Target = hyprgroup-bin
+
+[Action]
+Description = Relaunch the Hyprgroup watcher with the updated build
+When = PostTransaction
+Exec = /usr/lib/hyprgroup/restart-sessions

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Restart only the already-running watcher units; a stopped watcher stays stopped. Everything
+# else (CLI, menu picker, shell panel) is on-demand, so nothing else needs touching on upgrade.
+set -eu
+/usr/bin/loginctl list-users --no-legend | while read -r uid user rest; do
+  case "$uid" in ''|*[!0-9]*) continue ;; esac
+  test -S "/run/user/$uid/bus" || continue
+  /usr/bin/systemctl --user --machine="$user@.host" daemon-reload
+  /usr/bin/systemctl --user --machine="$user@.host" try-restart hyprgroup-watch.service
+done

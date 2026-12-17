@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="24" fill="#1e2127"/>
+  <!-- A group of virtual desktops: three tiles, the focused one lit in the accent. -->
+  <g fill="none" stroke-width="6" stroke-linejoin="round">
+    <rect x="26" y="26" width="46" height="34" rx="7" fill="#7aa2f7" stroke="#7aa2f7"/>
+    <rect x="80" y="26" width="22" height="34" rx="7" stroke="#9aa2b1"/>
+    <rect x="26" y="68" width="22" height="34" rx="7" stroke="#9aa2b1"/>
+    <rect x="56" y="68" width="46" height="34" rx="7" stroke="#8cd79a"/>
+  </g>
+</svg>

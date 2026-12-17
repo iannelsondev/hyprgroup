@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Hyprgroup
+Comment=Groupings of Hyprland virtual desktops: pick a group to bring up
+Exec=hyprgroup menu
+Icon=hyprgroup
+Terminal=false
+Categories=Utility;System;
+Keywords=hyprland;workspace;desktop;group;layout;window;
+StartupWMClass=hyprgroup

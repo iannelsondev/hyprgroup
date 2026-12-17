@@ -1,0 +1,47 @@
+name: Feature request
+description: Propose a change to what hyprgroup does.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        hyprgroup's scope is deliberately narrow: it manages named groups of Hyprland virtual
+        desktops through `hyprctl`, and all UI belongs to the shell (no bundled GUI). Proposals
+        that add a GUI/toolkit dependency or widen scope substantially are usually declined.
+        This form is structured for precise, machine-readable proposals.
+  - type: input
+    id: summary
+    attributes:
+      label: One-line summary
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / use case
+      description: What are you trying to do, and why can't hyprgroup do it today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: The concrete command, flag, config key or MCP method you propose, and what it does.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Scope check
+      options:
+        - label: This does not require a bundled GUI or a UI-toolkit dependency.
+          required: true
+        - label: This keeps hyprgroup driving the compositor only through hyprctl.
+          required: true

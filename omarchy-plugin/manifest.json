@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "hyprgroup",
+  "name": "Hyprgroup",
+  "version": "0.3.0",
+  "author": "hyprgroup contributors",
+  "description": "Shows the focused Hyprland virtual-desktop group in the bar; click for a switcher panel, right-click for the picker.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Hyprgroup",
+    "description": "Active virtual-desktop group",
+    "category": "System",
+    "aliases": ["hyprgroup", "groups", "desktops", "workspaces"],
+    "allowMultiple": false,
+    "defaultSection": "left",
+    "defaults": {},
+    "schema": []
+  }
+}

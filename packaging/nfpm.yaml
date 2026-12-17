@@ -1,0 +1,51 @@
+# nfpm config for hyprgroup's .deb and .rpm packages (https://nfpm.goreleaser.com).
+# Driven by env vars so one config covers every format and architecture:
+#   VERSION  package version, e.g. 0.2.0
+#   PKG_ARCH nfpm architecture: amd64 or arm64
+#   BIN      path to the prebuilt static binary for that architecture
+# The binary is a static musl build, so the packages declare no shared-library dependencies.
+name: hyprgroup
+arch: ${PKG_ARCH}
+version: ${VERSION}
+version_schema: semver
+release: 1
+section: utils
+priority: optional
+maintainer: iannelsondev <11476376+iannelsondev@users.noreply.github.com>
+description: |
+  Groupings of Hyprland virtual desktops: define, activate and capture named workspace groups.
+  A small CLI/daemon that drives the compositor through hyprctl; all UI lives in the shell.
+vendor: iannelsondev
+homepage: https://github.com/iannelsondev/hyprgroup
+license: MIT
+contents:
+  - src: ${BIN}
+    dst: /usr/bin/hyprgroup
+    expand: true
+    file_info:
+      mode: 0755
+  - src: packaging/hyprgroup.desktop
+    dst: /usr/share/applications/hyprgroup.desktop
+  - src: packaging/hyprgroup.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/hyprgroup.svg
+  - src: packaging/hyprgroup-watch.service
+    dst: /usr/lib/systemd/user/hyprgroup-watch.service
+  - src: README.md
+    dst: /usr/share/doc/hyprgroup/README.md
+  - src: LICENSE
+    dst: /usr/share/licenses/hyprgroup/LICENSE
+  - src: omarchy-plugin/manifest.json
+    dst: /usr/share/hyprgroup/omarchy-plugin/manifest.json
+  - src: omarchy-plugin/BarWidget.qml
+    dst: /usr/share/hyprgroup/omarchy-plugin/BarWidget.qml
+  - src: omarchy-plugin/README.md
+    dst: /usr/share/hyprgroup/omarchy-plugin/README.md
+  - src: omarchy-plugin/install.sh
+    dst: /usr/share/hyprgroup/omarchy-plugin/install.sh
+    file_info:
+      mode: 0755
+deb:
+  fields:
+    Bugs: https://github.com/iannelsondev/hyprgroup/issues
+rpm:
+  group: Applications/System

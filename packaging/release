@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Builds hyprgroup for one target and packs the relocatable prefix the hyprgroup-bin package
+# installs (bin/, lib/, share/ under hyprgroup-X.Y.Z-linux-<arch>/), with its .sha256. Intended
+# to be run from a release tag by CI; nothing is published from here.
+#
+#   packaging/release [--target TRIPLE] [--test] [--out DIR]
+#
+# --target defaults to x86_64-unknown-linux-musl; aarch64-unknown-linux-musl is also supported.
+# Static musl binaries so one file runs on any Linux of that architecture. Release profile
+# (fat LTO, opt-level 3, no debug information, symbols stripped), a generic CPU baseline so the
+# binary runs on every CPU of the architecture (never target-cpu=native), build paths remapped
+# out of the binary, and SOURCE_DATE_EPOCH from the last commit so the archive's names, owners
+# and times are reproducible. --test first runs the tests (built optimized, the `quick`
+# profile), never debug.
+set -euo pipefail
+umask 022
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+out=$root/dist
+target=x86_64-unknown-linux-musl
+test=0
+while (( $# )); do
+  case $1 in
+    --target) target=${2:?--target needs a triple}; shift 2 ;;
+    --out) out=${2:?--out needs a directory}; shift 2 ;;
+    --test) test=1; shift ;;
+    *) echo "usage: $0 [--target TRIPLE] [--test] [--out DIR]" >&2; exit 2 ;;
+  esac
+done
+cd "$root"
+
+case $target in
+  x86_64-*)  arch_label=x86_64;  baseline="-C target-cpu=x86-64" ;;
+  aarch64-*) arch_label=aarch64; baseline="" ;;
+  *) echo "unsupported target: $target" >&2; exit 2 ;;
+esac
+
+ver=$(awk '/^\[/ { s = ($0 == "[package]"); next } s && $1 == "version" { gsub(/"/, "", $3); print $3; exit }' Cargo.toml)
+[[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Package version '$ver' is not X.Y.Z" >&2; exit 1; }
+name=hyprgroup-$ver-linux-$arch_label
+
+rustup target add "$target" >/dev/null 2>&1 || true
+
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}
+export SOURCE_DATE_EPOCH
+# RUSTFLAGS replaces any .cargo/config.toml flags, so it restates the baseline and remaps the
+# workspace and cargo home out of the binary (no build-host paths leak into the artifact).
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+export RUSTFLAGS="$baseline --remap-path-prefix=$root=/usr/src/hyprgroup --remap-path-prefix=$cargo_home=/usr/src/cargo"
+# Pure-Rust crates cross-link cleanly with the bundled rust-lld; avoids needing a target C
+# toolchain. Resolve its absolute path from the sysroot so it works even when it is not on PATH.
+host_triple=$(rustc -vV | sed -n 's/host: //p')
+lld="$(rustc --print sysroot)/lib/rustlib/$host_triple/bin/rust-lld"
+[[ -x $lld ]] || lld=rust-lld
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$lld"
+cargo_target=${CARGO_TARGET_DIR:-$root/target}
+
+if (( test )); then
+  cargo test --locked --profile quick
+fi
+cargo build --locked --release --target "$target"
+bin=$cargo_target/$target/release/hyprgroup
+reported=$("$bin" --version 2>/dev/null || echo "")
+# Only trust the self-reported version when the binary can run on this host (native arch).
+if [[ -n $reported && $reported != "hyprgroup $ver" ]]; then
+  echo "The binary reports '$reported', not hyprgroup $ver" >&2; exit 1
+fi
+
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+p=$stage/$name
+install -Dm755 "$bin" "$p/bin/hyprgroup"
+install -Dm644 packaging/hyprgroup.desktop "$p/share/applications/hyprgroup.desktop"
+install -Dm644 packaging/hyprgroup.svg "$p/share/icons/hicolor/scalable/apps/hyprgroup.svg"
+install -Dm644 packaging/hyprgroup-watch.service "$p/lib/systemd/user/hyprgroup-watch.service"
+install -Dm644 packaging/hyprgroup-restart.hook "$p/share/libalpm/hooks/hyprgroup-restart.hook"
+install -Dm755 packaging/hyprgroup-restart "$p/lib/hyprgroup/restart-sessions"
+install -Dm644 LICENSE "$p/share/licenses/hyprgroup/LICENSE"
+install -Dm644 README.md "$p/share/doc/hyprgroup/README.md"
+# The omarchy-shell bar widget (optional; the user links it in with its install.sh).
+install -Dm644 omarchy-plugin/manifest.json "$p/share/hyprgroup/omarchy-plugin/manifest.json"
+install -Dm644 omarchy-plugin/BarWidget.qml "$p/share/hyprgroup/omarchy-plugin/BarWidget.qml"
+install -Dm644 omarchy-plugin/README.md "$p/share/hyprgroup/omarchy-plugin/README.md"
+install -Dm755 omarchy-plugin/install.sh "$p/share/hyprgroup/omarchy-plugin/install.sh"
+
+mkdir -p "$out"
+tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" -C "$stage" -cf - "$name" |
+  gzip -n -9 > "$out/$name.tar.gz"
+(cd "$out" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+echo "$out/$name.tar.gz"
