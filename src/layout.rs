@@ -43,6 +43,8 @@ struct Slot {
     #[serde(default)]
     cmdline: Option<String>,
     #[serde(default)]
+    process: Option<String>,
+    #[serde(default)]
     launch: Option<Vec<String>>,
     #[serde(default)]
     adopt: Option<bool>,
@@ -58,6 +60,8 @@ struct SlotWindow {
     title: Option<String>,
     #[serde(default)]
     cmdline: Option<String>,
+    #[serde(default)]
+    process: Option<String>,
     #[serde(default)]
     launch: Option<Vec<String>>,
     #[serde(default)]
@@ -127,6 +131,7 @@ fn slot_windows(slot: &Slot) -> Vec<Window> {
                 class: w.class.clone(),
                 title: w.title.clone(),
                 cmdline: w.cmdline.clone(),
+                process: w.process.clone(),
                 adopt: w.adopt.unwrap_or(true),
                 count: 1,
             })
@@ -138,6 +143,7 @@ fn slot_windows(slot: &Slot) -> Vec<Window> {
             class: slot.class.clone(),
             title: slot.title.clone(),
             cmdline: slot.cmdline.clone(),
+            process: slot.process.clone(),
             adopt: slot.adopt.unwrap_or(true),
             count: 1,
         }];
@@ -215,6 +221,7 @@ mod tests {
             class: Some("^code$".into()),
             title: None,
             cmdline: None,
+            process: None,
             launch: Some(vec!["code".into()]),
             adopt: None,
             windows: None,
@@ -230,6 +237,7 @@ mod tests {
             class: None,
             title: None,
             cmdline: None,
+            process: None,
             launch: None,
             adopt: None,
             windows: Some(vec![
@@ -237,6 +245,7 @@ mod tests {
                     class: Some("^a$".into()),
                     title: None,
                     cmdline: None,
+                    process: None,
                     launch: None,
                     adopt: Some(false),
                 },
@@ -244,6 +253,7 @@ mod tests {
                     class: Some("^b$".into()),
                     title: None,
                     cmdline: None,
+                    process: None,
                     launch: None,
                     adopt: None,
                 },
@@ -260,6 +270,7 @@ mod tests {
             class: None,
             title: None,
             cmdline: None,
+            process: None,
             launch: None,
             adopt: None,
             windows: None,

@@ -60,7 +60,6 @@ enum Cmd {
         no_focus: bool,
     },
     /// Take a group down: close the windows it owns.
-    #[command(alias = "park")]
     Down { name: String },
     /// Bring a group up if it is down, take it down if it is up.
     Toggle {
@@ -109,6 +108,21 @@ enum Cmd {
     /// launches. Run it from a `monitor.added` hook: when a monitor is unplugged Hyprland
     /// re-homes its windows onto low free ids, and this returns them once it is back.
     Regroup,
+    /// Park named desktops: close their windows and remember what was running, so `unpark`
+    /// reopens exactly that. A process whose `process` regex still matches after a grace is sent
+    /// SIGTERM, for an app that lives on with no window. Parking a `--session` already parked is a
+    /// no-op (a reload mid-session won't re-park an app reopened by hand). E.g. free the GPU for a
+    /// game: `hyprgroup park --session <pid> RAD CAM`.
+    Park {
+        /// A session id (e.g. a game's pid). Parking the same session twice does nothing.
+        #[arg(long)]
+        session: Option<String>,
+        /// The desktops to park, by workspace name or raw target.
+        #[arg(required = true)]
+        names: Vec<String>,
+    },
+    /// Reopen exactly what the last `park` closed, placed silently, and forget the record.
+    Unpark,
     /// Print the bar-facing status once.
     Status {
         #[arg(long)]
@@ -210,6 +224,8 @@ fn run(command: Option<Cmd>) -> Result<()> {
         Cmd::Autostart { no_focus } => autostart(!no_focus),
         Cmd::Ensure { name } => ensure(name),
         Cmd::Regroup => regroup(),
+        Cmd::Park { session, names } => park_session(session, names),
+        Cmd::Unpark => unpark(),
         Cmd::Status { json, waybar } => status(json, waybar),
         Cmd::Watch { no_state, stdout } => watch::run(&WatchOptions {
             write_state: !no_state,
@@ -427,6 +443,31 @@ fn regroup() -> Result<()> {
     let config = Config::load()?;
     let report = engine::regroup(&config.groups)?;
     println!("regrouped {} stranded window(s)", report.regrouped);
+    for note in &report.notes {
+        println!("  note: {note}");
+    }
+    Ok(())
+}
+
+fn park_session(session: Option<String>, names: Vec<String>) -> Result<()> {
+    let config = Config::load()?;
+    // Default the session to a fixed name, so `park` without `--session` is still idempotent.
+    let session = session.unwrap_or_else(|| "default".to_string());
+    let report = engine::park_session(&config.groups, &session, &names)?;
+    println!(
+        "parked {}: closed {} window(s)",
+        names.join(" "),
+        report.closed
+    );
+    for note in &report.notes {
+        println!("  note: {note}");
+    }
+    Ok(())
+}
+
+fn unpark() -> Result<()> {
+    let report = engine::unpark()?;
+    println!("unparked: reopened {} window(s)", report.launched);
     for note in &report.notes {
         println!("  note: {note}");
     }

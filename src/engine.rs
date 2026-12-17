@@ -372,6 +372,215 @@ pub fn regroup(groups: &[Group]) -> Result<Report> {
     Ok(report)
 }
 
+/// How long to wait after closing a parked window before signalling a process that is still
+/// running — time for the app to exit on its own first.
+const PARK_GRACE: Duration = Duration::from_secs(8);
+
+/// A window that was running when a workspace was parked, so `unpark` reopens exactly it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct ParkedWindow {
+    target: String,
+    launch: Vec<String>,
+}
+
+/// The record of one park, written to `$XDG_RUNTIME_DIR/hyprgroup/parked.json`, so a later
+/// `unpark` restores exactly what was closed — and so a second park of the same session is a
+/// no-op, which keeps a config reload mid-session from re-parking an app reopened by hand.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct ParkedSession {
+    session: String,
+    windows: Vec<ParkedWindow>,
+}
+
+fn parked_path() -> std::path::PathBuf {
+    runtime_dir().join("hyprgroup").join("parked.json")
+}
+
+fn read_parked() -> Option<ParkedSession> {
+    serde_json::from_str(&std::fs::read_to_string(parked_path()).ok()?).ok()
+}
+
+/// The workspaces a park/unpark names, matched by workspace `name` (case-insensitively) or raw
+/// `target`, across every group, de-duplicated by target so a workspace shared by two groups is
+/// handled once.
+fn workspaces_named<'a>(
+    groups: &'a [Group],
+    names: &[String],
+) -> Vec<&'a crate::config::Workspace> {
+    let mut out: Vec<&crate::config::Workspace> = Vec::new();
+    for group in groups {
+        for ws in &group.workspaces {
+            let matches = names.iter().any(|n| {
+                ws.name
+                    .as_deref()
+                    .is_some_and(|w| w.eq_ignore_ascii_case(n))
+                    || ws.target == *n
+            });
+            if matches && !out.iter().any(|w| w.target == ws.target) {
+                out.push(ws);
+            }
+        }
+    }
+    out
+}
+
+/// What a park entails, decided without side effects so it can be tested: the window addresses to
+/// close, the windows to record for `unpark`, and the process regexes to signal afterwards.
+///
+/// A workspace's window is closed when it matches a spec (or, for a spec-less workspace, whenever
+/// it is on that workspace — the group owns the desktop). A spec is recorded for reopen when it
+/// was running (a matching window is on the workspace, or its `process` regex matches a live
+/// process) and it has a launch command. Each spec with a `process` regex contributes it to the
+/// signal list.
+fn plan_park(
+    workspaces: &[&crate::config::Workspace],
+    clients: &[Client],
+    procs: &[(i32, String)],
+) -> Result<(Vec<String>, Vec<ParkedWindow>, Vec<String>)> {
+    let mut close = Vec::new();
+    let mut record = Vec::new();
+    let mut regexes = Vec::new();
+    for ws in workspaces {
+        let matchers: Vec<Matcher> = ws.windows.iter().map(Matcher::new).collect::<Result<_>>()?;
+        let on_ws: Vec<&Client> = clients
+            .iter()
+            .filter(|c| same_workspace(&c.workspace.id, &c.workspace.name, &ws.target))
+            .collect();
+        // Close the desktop's windows: matching ones, or all of them when the workspace has no
+        // specs (the group owns the whole desktop).
+        for c in &on_ws {
+            if matchers.is_empty() || matchers.iter().any(|m| m.matches(c)) {
+                close.push(c.address.clone());
+            }
+        }
+        for (win, matcher) in ws.windows.iter().zip(&matchers) {
+            let proc_live = win
+                .process
+                .as_deref()
+                .map(Regex::new)
+                .transpose()?
+                .is_some_and(|re| procs.iter().any(|(_, cmd)| re.is_match(cmd)));
+            let window_live = on_ws.iter().any(|c| matcher.matches(c));
+            if (window_live || proc_live) && !win.launch.is_empty() {
+                record.push(ParkedWindow {
+                    target: ws.target.clone(),
+                    launch: win.launch.clone(),
+                });
+            }
+            if let Some(pat) = &win.process {
+                regexes.push(pat.clone());
+            }
+        }
+    }
+    Ok((close, record, regexes))
+}
+
+/// The pids whose command line matches `re`, never this process and never pid 0/1. Pure, so the
+/// self-exclusion that keeps a broad regex from ever signalling hyprgroup itself is testable.
+fn pids_matching(re: &Regex, procs: &[(i32, String)], self_pid: i32) -> Vec<i32> {
+    procs
+        .iter()
+        .filter(|(pid, cmd)| *pid > 1 && *pid != self_pid && re.is_match(cmd))
+        .map(|(pid, _)| *pid)
+        .collect()
+}
+
+/// Every pid with a readable, non-empty command line under `/proc`.
+fn proc_cmdlines() -> Vec<(i32, String)> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<i32>() else {
+            continue;
+        };
+        if let Ok(bytes) = std::fs::read(format!("/proc/{pid}/cmdline")) {
+            let cmd = String::from_utf8_lossy(&bytes)
+                .replace('\0', " ")
+                .trim()
+                .to_string();
+            if !cmd.is_empty() {
+                out.push((pid, cmd));
+            }
+        }
+    }
+    out
+}
+
+/// Park the named desktops: close their windows, remember what was running so `unpark` can reopen
+/// it, and — after a grace — `SIGTERM` any process whose `process` regex still matches, for an app
+/// that lives on with no window. Parking a `session` already recorded is a no-op, so a reload
+/// mid-session never re-parks.
+pub fn park_session(groups: &[Group], session: &str, names: &[String]) -> Result<Report> {
+    let mut report = Report::default();
+    if read_parked().is_some_and(|p| p.session == session) {
+        report.note(format!("session {session} is already parked"));
+        return Ok(report);
+    }
+    let workspaces = workspaces_named(groups, names);
+    let clients = hypr::clients()?;
+    let procs = proc_cmdlines();
+    let (close, record, regexes) = plan_park(&workspaces, &clients, &procs)?;
+
+    for address in &close {
+        if hypr::close_window(address).is_ok() {
+            report.closed += 1;
+        }
+    }
+    // Record before signalling: unpark must be able to restore even if a kill or a crash follows.
+    crate::config::write_atomic(
+        &parked_path(),
+        &serde_json::to_vec(&ParkedSession {
+            session: session.to_string(),
+            windows: record,
+        })?,
+    )?;
+
+    if !regexes.is_empty() {
+        std::thread::sleep(PARK_GRACE);
+        // SAFETY: getpid is always safe and never fails.
+        let self_pid = unsafe { libc::getpid() };
+        let survivors = proc_cmdlines();
+        for pat in &regexes {
+            let re = Regex::new(pat)?;
+            for pid in pids_matching(&re, &survivors, self_pid) {
+                // SIGTERM (not SIGKILL): ask the process to exit, as closing its window would.
+                unsafe { libc::kill(pid, libc::SIGTERM) };
+                report.note(format!("sent SIGTERM to pid {pid} ({pat})"));
+            }
+        }
+    }
+    log::info!(
+        "parked session {session}: closed {} window(s)",
+        report.closed
+    );
+    Ok(report)
+}
+
+/// Reopen exactly what the last [`park_session`] closed, placed silently so the view never moves,
+/// then forget the record. Nothing parked is a no-op.
+pub fn unpark() -> Result<Report> {
+    let mut report = Report::default();
+    let Some(parked) = read_parked() else {
+        report.note("nothing is parked");
+        return Ok(report);
+    };
+    for win in &parked.windows {
+        match hypr::exec_on_workspace(&win.target, &win.launch) {
+            Ok(()) => report.launched += 1,
+            Err(e) => report.note(format!(
+                "workspace {}: could not reopen `{}`: {e}",
+                win.target,
+                win.launch.join(" ")
+            )),
+        }
+    }
+    let _ = std::fs::remove_file(parked_path());
+    log::info!("unparked: reopened {} window(s)", report.launched);
+    Ok(report)
+}
+
 /// The live state of one group.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct GroupStatus {
@@ -754,6 +963,90 @@ mod tests {
         let moves =
             regroup_moves(&htop_group(), &[mon("HDMI-A-1")], &[client("htop", "", 3)]).unwrap();
         assert!(moves.is_empty());
+    }
+
+    #[test]
+    fn pids_matching_never_signals_self_or_init() {
+        let re = Regex::new("talon").unwrap();
+        let procs = vec![
+            (1, "/sbin/init talon".to_string()),     // pid 1: never
+            (7, "hyprgroup park talon".to_string()), // this process: never, even if it matches
+            (42, "/usr/bin/talon run".to_string()),
+            (99, "firefox".to_string()), // no match
+        ];
+        assert_eq!(pids_matching(&re, &procs, 7), vec![42]);
+    }
+
+    fn rad_cam_groups() -> Vec<Group> {
+        use crate::config::{Group, Window, Workspace};
+        vec![Group {
+            name: "Watch".into(),
+            workspaces: vec![
+                Workspace {
+                    name: Some("RAD".into()),
+                    target: "19".into(),
+                    windows: vec![Window {
+                        class: Some("^talon$".into()),
+                        launch: vec!["talon-start".into()],
+                        process: Some("talon".into()),
+                        adopt: true,
+                        count: 1,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                Workspace {
+                    name: Some("CAM".into()),
+                    target: "20".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }]
+    }
+
+    #[test]
+    fn workspaces_named_matches_name_or_target_deduped() {
+        let mut groups = rad_cam_groups();
+        // A second group repeating RAD (same target) must not double it.
+        groups.push(groups[0].clone());
+        let found = workspaces_named(&groups, &["rad".into(), "20".into()]);
+        let targets: Vec<&str> = found.iter().map(|w| w.target.as_str()).collect();
+        assert_eq!(targets, vec!["19", "20"]);
+    }
+
+    #[test]
+    fn plan_park_closes_matching_and_records_running_windows() {
+        let groups = rad_cam_groups();
+        let workspaces = workspaces_named(&groups, &["RAD".into()]);
+        // A Talon window on RAD (19), and an unrelated window also on 19 that no spec matches.
+        let clients = [
+            client_at("0xt", "talon", 19),
+            client_at("0xx", "chrome", 19),
+        ];
+        let (close, record, regexes) = plan_park(&workspaces, &clients, &[]).unwrap();
+        // Only the matching window is closed; the Talon spec is recorded; its process regex listed.
+        assert_eq!(close, vec!["0xt".to_string()]);
+        assert_eq!(
+            record,
+            vec![ParkedWindow {
+                target: "19".into(),
+                launch: vec!["talon-start".into()],
+            }]
+        );
+        assert_eq!(regexes, vec!["talon".to_string()]);
+    }
+
+    #[test]
+    fn plan_park_records_a_windowless_process() {
+        let groups = rad_cam_groups();
+        let workspaces = workspaces_named(&groups, &["RAD".into()]);
+        // No Talon window, but a live Talon process: the spec is still recorded for reopen.
+        let procs = [(42, "/usr/bin/talon run".to_string())];
+        let (close, record, _) = plan_park(&workspaces, &[], &procs).unwrap();
+        assert!(close.is_empty());
+        assert_eq!(record.len(), 1);
+        assert_eq!(record[0].target, "19");
     }
 
     #[test]
