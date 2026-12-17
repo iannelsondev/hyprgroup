@@ -378,6 +378,63 @@ pub fn write_state_file(status: &EstateStatus) -> Result<std::path::PathBuf> {
     Ok(path)
 }
 
+/// The human label for one Hyprland workspace, for a bar that shows named desktops.
+///
+/// This is the static, config-derived companion to the live [`EstateStatus`]: it changes only
+/// when the config does, so a bar can watch it as a separate, rarely-churning file instead of
+/// re-reading names on every focus change.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct WorkspaceLabel {
+    /// The numeric Hyprland workspace id.
+    pub id: i64,
+    /// The human name to show for it, if the config gave one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// The on-disk shape of the labels file: a single `workspaces` array, in bar order.
+#[derive(serde::Serialize)]
+struct LabelsFile<'a> {
+    workspaces: &'a [WorkspaceLabel],
+}
+
+/// The ordered, de-duplicated workspace labels a bar needs, derived from the config.
+///
+/// Only workspaces with a numeric `target` appear (a bar labels workspaces by id; a `name:`
+/// target has no id until it exists live). Workspaces are emitted in the order they appear across
+/// the groups — that config order *is* the bar's display order, so arranging the config arranges
+/// the bar. A workspace id that appears in more than one group is emitted once, keeping the first
+/// occurrence's name. A workspace that launches nothing but carries a `name` still appears, so a
+/// name-only desktop is labelled on the bar.
+pub fn workspace_labels(groups: &[Group]) -> Vec<WorkspaceLabel> {
+    let mut labels = Vec::new();
+    let mut seen = HashSet::new();
+    for group in groups {
+        for ws in &group.workspaces {
+            if let Ok(id) = ws.target.parse::<i64>()
+                && seen.insert(id)
+            {
+                labels.push(WorkspaceLabel {
+                    id,
+                    name: ws.name.clone(),
+                });
+            }
+        }
+    }
+    labels
+}
+
+/// Atomically write the bar labels file at `$XDG_RUNTIME_DIR/hyprgroup/workspaces.json`.
+/// Best-effort, like [`write_state_file`]: a bar reads it, nothing depends on it existing.
+pub fn write_labels_file(labels: &[WorkspaceLabel]) -> Result<std::path::PathBuf> {
+    let path = runtime_dir().join("hyprgroup").join("workspaces.json");
+    crate::config::write_atomic(
+        &path,
+        &serde_json::to_vec(&LabelsFile { workspaces: labels })?,
+    )?;
+    Ok(path)
+}
+
 /// `$XDG_RUNTIME_DIR`, else `/run/user/<uid>`.
 pub fn runtime_dir() -> std::path::PathBuf {
     if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR")
@@ -456,6 +513,70 @@ fn describe_win(win: &Window) -> String {
 mod tests {
     use super::*;
     use crate::hypr::WorkspaceRef;
+
+    #[test]
+    fn workspace_labels_are_ordered_deduped_and_numeric_only() {
+        use crate::config::{Group, Workspace};
+        let ws = |name: Option<&str>, target: &str| Workspace {
+            name: name.map(String::from),
+            target: target.into(),
+            monitor: None,
+            windows: Vec::new(),
+        };
+        let groups = vec![
+            Group {
+                name: "A".into(),
+                workspaces: vec![
+                    ws(Some("TER"), "11"),
+                    ws(Some("AI"), "13"),
+                    ws(None, "name:scratch"), // non-numeric target: no id, dropped
+                ],
+                ..Default::default()
+            },
+            Group {
+                name: "B".into(),
+                workspaces: vec![
+                    ws(Some("TER-again"), "11"), // duplicate id 11: first name kept
+                    ws(Some("SYS"), "31"),
+                ],
+                ..Default::default()
+            },
+        ];
+        // Config order is bar order; id 11 appears once (keeping "TER"); the `name:` target is gone.
+        assert_eq!(
+            workspace_labels(&groups),
+            vec![
+                WorkspaceLabel {
+                    id: 11,
+                    name: Some("TER".into())
+                },
+                WorkspaceLabel {
+                    id: 13,
+                    name: Some("AI".into())
+                },
+                WorkspaceLabel {
+                    id: 31,
+                    name: Some("SYS".into())
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn label_json_omits_an_absent_name() {
+        assert_eq!(
+            serde_json::to_string(&WorkspaceLabel { id: 12, name: None }).unwrap(),
+            r#"{"id":12}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&WorkspaceLabel {
+                id: 12,
+                name: Some("WX".into())
+            })
+            .unwrap(),
+            r#"{"id":12,"name":"WX"}"#
+        );
+    }
 
     fn client(class: &str, title: &str, ws_id: i64) -> Client {
         Client {

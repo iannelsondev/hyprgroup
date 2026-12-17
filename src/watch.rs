@@ -35,12 +35,14 @@ impl Default for WatchOptions {
     }
 }
 
-/// The config state a long-running watcher keeps: the last config that loaded cleanly, and the
-/// last load error (deduplicated so a persistent bad config is logged once, not every tick).
+/// The config state a long-running watcher keeps: the last config that loaded cleanly, the last
+/// load error (deduplicated so a persistent bad config is logged once, not every tick), and the
+/// workspace labels last published, so the bar labels file is rewritten only when it changes.
 #[derive(Default)]
 struct ConfigState {
     last_good: Config,
     last_err: Option<String>,
+    last_labels: Option<Vec<engine::WorkspaceLabel>>,
 }
 
 impl ConfigState {
@@ -55,6 +57,7 @@ impl ConfigState {
                     log::info!("config loads again");
                 }
                 self.last_good = config;
+                self.publish_labels();
             }
             Err(e) => {
                 let msg = format!("{e:#}");
@@ -65,6 +68,20 @@ impl ConfigState {
             }
         }
         &self.last_good
+    }
+
+    /// Publish the bar labels file, but only when the labels actually changed, so an event storm
+    /// that reloads the same config does not rewrite the file on every tick. Best-effort: a
+    /// failure to write is logged, never fatal, exactly as the state file is.
+    fn publish_labels(&mut self) {
+        let labels = engine::workspace_labels(&self.last_good.groups);
+        if self.last_labels.as_ref() == Some(&labels) {
+            return;
+        }
+        match engine::write_labels_file(&labels) {
+            Ok(_) => self.last_labels = Some(labels),
+            Err(e) => log::warn!("writing bar labels: {e:#}"),
+        }
     }
 }
 
