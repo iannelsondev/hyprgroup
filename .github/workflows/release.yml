@@ -1,0 +1,89 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  NFPM_VERSION: "2.49.2"
+
+jobs:
+  verify-version:
+    name: tag matches Cargo.toml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: compare tag to crate version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          crate=$(awk '/^\[/ { s=($0=="[package]"); next } s && $1=="version" { gsub(/"/,"",$3); print $3; exit }' Cargo.toml)
+          echo "tag=$tag crate=$crate"
+          if [ "$tag" != "$crate" ]; then
+            echo "::error::tag v$tag does not match Cargo.toml version $crate"
+            exit 1
+          fi
+
+  build:
+    name: build + package (${{ matrix.pkg_arch }})
+    needs: verify-version
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            pkg_arch: amd64
+          - target: aarch64-unknown-linux-musl
+            pkg_arch: arm64
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - name: build relocatable tarball
+        run: packaging/release --target ${{ matrix.target }}
+      - name: install nfpm
+        run: |
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_amd64.deb" -o /tmp/nfpm.deb
+          sudo dpkg -i /tmp/nfpm.deb
+      - name: build .deb and .rpm
+        env:
+          PKG_ARCH: ${{ matrix.pkg_arch }}
+        run: |
+          export VERSION="${GITHUB_REF_NAME#v}"
+          export BIN="target/${{ matrix.target }}/release/hyprgroup"
+          nfpm package -f packaging/nfpm.yaml -p deb -t dist/
+          nfpm package -f packaging/nfpm.yaml -p rpm -t dist/
+          ls -l dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: artifacts-${{ matrix.pkg_arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: publish GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: artifacts-*
+          merge-multiple: true
+      - name: checksums
+        run: |
+          cd dist
+          rm -f *.sha256            # fold per-file sums into one manifest
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true

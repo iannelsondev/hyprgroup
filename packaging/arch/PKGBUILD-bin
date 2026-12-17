@@ -1,0 +1,31 @@
+# Maintainer: iannelsondev <11476376+iannelsondev@users.noreply.github.com>
+# Installs the prebuilt static (musl) hyprgroup binary from the tagged GitHub release.
+# To build from source instead, use the hyprgroup recipe alongside this one.
+# The release workflow fills in the real sha256sums_* for each tag.
+pkgname=hyprgroup-bin
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Groupings of Hyprland virtual desktops (prebuilt static binary)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/iannelsondev/hyprgroup"
+license=('MIT')
+depends=('hyprland')
+provides=('hyprgroup')
+conflicts=('hyprgroup')
+_rel="$url/releases/download/v$pkgver"
+source_x86_64=("$_rel/hyprgroup-$pkgver-linux-x86_64.tar.gz")
+source_aarch64=("$_rel/hyprgroup-$pkgver-linux-aarch64.tar.gz")
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
+
+package() {
+  case "$CARCH" in
+    x86_64)  local arch_label=x86_64 ;;
+    aarch64) local arch_label=aarch64 ;;
+  esac
+  local prefix="hyprgroup-$pkgver-linux-$arch_label"
+  # The tarball holds a relocatable bin/ lib/ share/ tree; map it onto /usr.
+  install -Dm755 "$prefix/bin/hyprgroup" "$pkgdir/usr/bin/hyprgroup"
+  cp -a "$prefix/share/." "$pkgdir/usr/share/"
+  cp -a "$prefix/lib/." "$pkgdir/usr/lib/"
+}

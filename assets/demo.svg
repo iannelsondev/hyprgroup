@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 392" width="760" height="392" font-family="ui-sans-serif, -apple-system, Segoe UI, Roboto, sans-serif" role="img" aria-label="hyprgroup: switching between two named groups of Hyprland workspaces swaps the app layout across monitors">
+  <title>hyprgroup — one click brings up a whole named group of workspaces</title>
+  <style>
+    :root { color-scheme: dark; }
+    .bg      { fill: #14151b; }
+    .surface { fill: #1d1f2a; }
+    .screen  { fill: #191b24; stroke: #2a2e3f; stroke-width: 1.5; }
+    .win     { fill: #272a38; }
+    .winbar  { fill: #363b52; }
+    .dot     { fill: #565f89; }
+    .accentFill { fill: #7aa2f7; }
+    .line    { fill: #3b4061; }
+    .line2   { fill: #4a5178; }
+    .muted   { fill: #565f89; }
+    .text    { fill: #c0caf5; }
+    .title   { fill: #7aa2f7; }
+    .green   { fill: #9ece6a; }
+
+    /* Two phases crossfade: "first" (Work) then "second" (Game Dev), 8s loop. */
+    @keyframes showFirst  { 0%{opacity:1} 40%{opacity:1} 48%{opacity:0} 90%{opacity:0} 98%{opacity:1} 100%{opacity:1} }
+    @keyframes showSecond { 0%{opacity:0} 40%{opacity:0} 48%{opacity:1} 90%{opacity:1} 98%{opacity:0} 100%{opacity:0} }
+    @keyframes pulse      { 0%,40%{opacity:1} 48%,90%{opacity:.25} 98%,100%{opacity:1} }
+    @keyframes pulse2     { 0%,40%{opacity:.25} 48%,90%{opacity:1} 98%,100%{opacity:.25} }
+    .first  { animation: showFirst  8s ease-in-out infinite; }
+    .second { animation: showSecond 8s ease-in-out infinite; }
+    .hiFirst  { animation: pulse  8s ease-in-out infinite; }
+    .hiSecond { animation: pulse2 8s ease-in-out infinite; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .first,.second,.hiFirst,.hiSecond { animation: none; }
+      .second,.hiSecond { opacity: .25; }
+    }
+  </style>
+
+  <!-- backdrop -->
+  <rect class="bg" x="0" y="0" width="760" height="392" rx="16"/>
+
+  <!-- ===== top bar ===== -->
+  <rect class="surface" x="24" y="22" width="712" height="42" rx="11"/>
+
+  <!-- grid glyph (the hyprgroup bar widget) -->
+  <g transform="translate(42,35)">
+    <rect class="accentFill" x="0"  y="0"  width="7" height="7" rx="1.5"/>
+    <rect class="accentFill" x="10" y="0"  width="7" height="7" rx="1.5"/>
+    <rect class="accentFill" x="0"  y="10" width="7" height="7" rx="1.5"/>
+    <rect class="accentFill" x="10" y="10" width="7" height="7" rx="1.5"/>
+  </g>
+
+  <!-- group chips with a highlight that pulses on the active one -->
+  <g transform="translate(78,31)">
+    <rect class="accentFill" x="0" y="0" width="74" height="24" rx="6" class="hiFirst" opacity="0.22"/>
+    <rect x="0" y="0" width="74" height="24" rx="6" fill="none" stroke="#7aa2f7" stroke-width="1.2" class="hiFirst"/>
+    <text x="37" y="16" text-anchor="middle" font-size="13" class="text">Work</text>
+  </g>
+  <g transform="translate(160,31)">
+    <rect x="0" y="0" width="104" height="24" rx="6" fill="#7aa2f7" opacity="0.22" class="hiSecond"/>
+    <rect x="0" y="0" width="104" height="24" rx="6" fill="none" stroke="#7aa2f7" stroke-width="1.2" class="hiSecond"/>
+    <text x="52" y="16" text-anchor="middle" font-size="13" class="text">Game Dev</text>
+  </g>
+
+  <!-- live status, right side -->
+  <g transform="translate(718,31)">
+    <text class="green first"  x="0" y="16" text-anchor="end" font-size="12.5">▶ Work — up</text>
+    <text class="green second" x="0" y="16" text-anchor="end" font-size="12.5">▶ Game Dev — up</text>
+  </g>
+
+  <!-- ===== monitors ===== -->
+  <!-- wide primary monitor -->
+  <rect class="screen" x="24"  y="82" width="452" height="256" rx="12"/>
+  <text class="muted" x="34" y="352" font-size="11">Monitor 1 · DP-1</text>
+  <!-- secondary monitor -->
+  <rect class="screen" x="488" y="82" width="248" height="256" rx="12"/>
+  <text class="muted" x="498" y="352" font-size="11">Monitor 2 · HDMI-A-1</text>
+
+  <!-- ===== FIRST group: Work ===== -->
+  <g class="first">
+    <!-- browser -->
+    <g transform="translate(40,98)">
+      <rect class="win" width="232" height="224" rx="7"/>
+      <rect class="winbar" width="232" height="22" rx="7"/>
+      <rect class="winbar" y="11" width="232" height="11"/>
+      <circle class="dot" cx="12" cy="11" r="3"/><circle class="dot" cx="24" cy="11" r="3"/>
+      <text x="40" y="15" font-size="10" class="muted">Firefox — docs</text>
+      <rect class="line2" x="14" y="40" width="150" height="10" rx="3"/>
+      <rect class="line"  x="14" y="60" width="204" height="8" rx="3"/>
+      <rect class="line"  x="14" y="76" width="188" height="8" rx="3"/>
+      <rect class="line"  x="14" y="92" width="200" height="8" rx="3"/>
+      <rect class="line"  x="14" y="130" width="120" height="8" rx="3"/>
+      <rect class="line"  x="14" y="146" width="160" height="8" rx="3"/>
+    </g>
+    <!-- editor -->
+    <g transform="translate(286,98)">
+      <rect class="win" width="174" height="224" rx="7"/>
+      <rect class="winbar" width="174" height="22" rx="7"/>
+      <rect class="winbar" y="11" width="174" height="11"/>
+      <text x="12" y="15" font-size="10" class="muted">Notes</text>
+      <rect class="accentFill" x="14" y="40" width="80" height="9" rx="3" opacity="0.8"/>
+      <rect class="line"  x="14" y="58" width="146" height="7" rx="3"/>
+      <rect class="line"  x="14" y="72" width="130" height="7" rx="3"/>
+      <rect class="line"  x="14" y="86" width="150" height="7" rx="3"/>
+      <rect class="line"  x="14" y="112" width="110" height="7" rx="3"/>
+      <rect class="line"  x="14" y="126" width="140" height="7" rx="3"/>
+    </g>
+    <!-- terminal on monitor 2 -->
+    <g transform="translate(504,98)">
+      <rect class="win" width="216" height="224" rx="7"/>
+      <rect class="winbar" width="216" height="22" rx="7"/>
+      <rect class="winbar" y="11" width="216" height="11"/>
+      <text x="12" y="15" font-size="10" class="muted">Terminal</text>
+      <text x="14" y="46" font-size="11" class="green" font-family="ui-monospace, monospace">$ cargo test</text>
+      <text x="14" y="64" font-size="11" class="muted" font-family="ui-monospace, monospace">   ok. 18 passed</text>
+      <text x="14" y="86" font-size="11" class="green" font-family="ui-monospace, monospace">$ _</text>
+    </g>
+  </g>
+
+  <!-- ===== SECOND group: Game Dev ===== -->
+  <g class="second">
+    <!-- code editor (large) -->
+    <g transform="translate(40,98)">
+      <rect class="win" width="270" height="224" rx="7"/>
+      <rect class="winbar" width="270" height="22" rx="7"/>
+      <rect class="winbar" y="11" width="270" height="11"/>
+      <circle class="dot" cx="12" cy="11" r="3"/><circle class="dot" cx="24" cy="11" r="3"/>
+      <text x="40" y="15" font-size="10" class="muted">Code — engine/src</text>
+      <rect class="muted" x="14" y="36" width="16" height="7" rx="2"/>
+      <rect class="accentFill" x="36" y="36" width="70" height="7" rx="2" opacity="0.8"/>
+      <rect class="muted" x="14" y="50" width="16" height="7" rx="2"/>
+      <rect class="line2" x="36" y="50" width="150" height="7" rx="2"/>
+      <rect class="muted" x="14" y="64" width="16" height="7" rx="2"/>
+      <rect class="line"  x="48" y="64" width="120" height="7" rx="2"/>
+      <rect class="muted" x="14" y="78" width="16" height="7" rx="2"/>
+      <rect class="line"  x="48" y="78" width="170" height="7" rx="2"/>
+      <rect class="muted" x="14" y="92" width="16" height="7" rx="2"/>
+      <rect class="green" x="48" y="92" width="90" height="7" rx="2" opacity="0.7"/>
+      <rect class="line"  x="14" y="128" width="200" height="7" rx="2"/>
+      <rect class="line"  x="14" y="142" width="160" height="7" rx="2"/>
+    </g>
+    <!-- preview window -->
+    <g transform="translate(324,98)">
+      <rect class="win" width="136" height="224" rx="7"/>
+      <rect class="winbar" width="136" height="22" rx="7"/>
+      <rect class="winbar" y="11" width="136" height="11"/>
+      <text x="12" y="15" font-size="10" class="muted">Preview</text>
+      <rect class="accentFill" x="22" y="48" width="92" height="64" rx="6" opacity="0.35"/>
+      <circle class="green" cx="68" cy="80" r="16" opacity="0.8"/>
+      <rect class="line" x="22" y="130" width="92" height="7" rx="3"/>
+      <rect class="line" x="22" y="144" width="70" height="7" rx="3"/>
+    </g>
+    <!-- three agent terminals stacked on monitor 2 -->
+    <g transform="translate(504,98)">
+      <rect class="win" width="216" height="68" rx="7"/>
+      <rect class="winbar" width="216" height="20" rx="7"/>
+      <text x="12" y="14" font-size="9.5" class="muted">agent · 1</text>
+      <text x="14" y="42" font-size="10.5" class="green" font-family="ui-monospace, monospace">› building…</text>
+    </g>
+    <g transform="translate(504,174)">
+      <rect class="win" width="216" height="68" rx="7"/>
+      <rect class="winbar" width="216" height="20" rx="7"/>
+      <text x="12" y="14" font-size="9.5" class="muted">agent · 2</text>
+      <text x="14" y="42" font-size="10.5" class="accentFill" font-family="ui-monospace, monospace">› watching tests</text>
+    </g>
+    <g transform="translate(504,250)">
+      <rect class="win" width="216" height="68" rx="7"/>
+      <rect class="winbar" width="216" height="20" rx="7"/>
+      <text x="12" y="14" font-size="9.5" class="muted">agent · 3</text>
+      <text x="14" y="42" font-size="10.5" class="green" font-family="ui-monospace, monospace">› ready _</text>
+    </g>
+  </g>
+</svg>

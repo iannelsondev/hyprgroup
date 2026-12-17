@@ -1,0 +1,18 @@
+[Unit]
+Description=Hyprgroup bar-state watcher
+Documentation=https://github.com/iannelsondev/hyprgroup
+# Needs Hyprland's instance signature, so it follows the graphical session.
+After=graphical-session.target
+PartOf=graphical-session.target
+ConditionEnvironment=HYPRLAND_INSTANCE_SIGNATURE
+
+[Service]
+Type=simple
+# Follows Hyprland events and republishes $XDG_RUNTIME_DIR/hyprgroup/state.json on every
+# change, so a bar module (hyprgroup status --waybar, or the state file) stays live.
+ExecStart=/usr/bin/hyprgroup watch
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

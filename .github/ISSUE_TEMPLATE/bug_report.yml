@@ -1,0 +1,98 @@
+name: Bug report
+description: Something hyprgroup does wrong, crashes on, or hangs on.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. This form is structured so both people and AI assistants can fill
+        it precisely. Fill every required field; put exact commands, output and config inline in
+        the fenced blocks rather than describing them. Do not paste anything secret.
+  - type: input
+    id: summary
+    attributes:
+      label: One-line summary
+      description: The bug in a single sentence.
+      placeholder: "`hyprgroup up work` exits 1 when a group has no windows"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Exact reproduction steps
+      description: The precise commands, in order, that trigger the bug.
+      render: shell
+      placeholder: |
+        hyprgroup create demo --replace
+        hyprgroup up demo
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result (with full output)
+      description: Paste the complete command output, including any error and exit code.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: hyprgroup-version
+    attributes:
+      label: hyprgroup version
+      description: Output of `hyprgroup --version`.
+      placeholder: "hyprgroup 0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: install-source
+    attributes:
+      label: How installed
+      description: Arch package, prebuilt binary (deb/rpm/tarball), or built from source.
+      placeholder: "prebuilt tarball, x86_64"
+    validations:
+      required: true
+  - type: input
+    id: hyprland-version
+    attributes:
+      label: Hyprland version
+      description: Output of `hyprctl version | head -1`.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Distro / OS
+      placeholder: "Arch Linux (Omarchy), Fedora 41, Ubuntu 24.04, ..."
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant group config
+      description: The relevant part of your hyprgroup config (TOML). Redact anything private.
+      render: toml
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Run the failing command with `RUST_LOG=debug` and paste the output.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I reproduced this on the latest release (or noted which version I am on).
+          required: true

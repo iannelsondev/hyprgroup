@@ -1,0 +1,28 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: deps
+    groups:
+      cargo:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
+    ignore:
+      # dtolnay/rust-toolchain is pinned by purpose, not version: @stable for the latest
+      # toolchain and @1.90.0 for the MSRV check. Its tags map to Rust versions, so an
+      # automatic bump would point the MSRV job at a nonexistent toolchain. Leave it alone.
+      - dependency-name: "dtolnay/rust-toolchain"

@@ -1,0 +1,645 @@
+//! Bringing a group up, taking it down, and reading its live state.
+//!
+//! The matching rules are the same as `~/.local/bin/desktop-layout`: a window matches a spec
+//! when its `class` matches the class regex and, where given, its title matches the title
+//! regex and its process command line contains the `cmdline` substring. New windows are placed
+//! at creation with a `[workspace N silent]` rule; windows that already exist (or that an app
+//! opens on the wrong workspace, like a splash screen) are adopted by a short settle loop that
+//! moves them silently. The view never jumps until the final focus.
+
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use regex::Regex;
+
+use crate::config::{Group, Settings, Window};
+use crate::hypr::{self, Client, Monitor};
+
+/// What a window spec, compiled once, matches.
+struct Matcher {
+    class: Option<Regex>,
+    title: Option<Regex>,
+    cmdline: Option<String>,
+    has_any: bool,
+}
+
+impl Matcher {
+    fn new(win: &Window) -> Result<Self> {
+        let class = win.class.as_deref().map(Regex::new).transpose()?;
+        let title = win.title.as_deref().map(Regex::new).transpose()?;
+        let has_any = class.is_some() || title.is_some() || win.cmdline.is_some();
+        Ok(Self {
+            class,
+            title,
+            cmdline: win.cmdline.clone(),
+            has_any,
+        })
+    }
+
+    fn matches(&self, client: &Client) -> bool {
+        if !self.has_any {
+            return false; // launch-only spec: nothing to adopt
+        }
+        if let Some(re) = &self.class
+            && !re.is_match(&client.class)
+        {
+            return false;
+        }
+        if let Some(re) = &self.title
+            && !re.is_match(&client.title)
+        {
+            return false;
+        }
+        if let Some(sub) = &self.cmdline
+            && !client.cmdline().contains(sub)
+        {
+            return false;
+        }
+        true
+    }
+}
+
+/// Resolve a monitor selector to a connector name. Matches a connector exactly
+/// (case-insensitively), else any substring of description/make/model/serial.
+pub fn resolve_monitor<'a>(selector: &str, monitors: &'a [Monitor]) -> Option<&'a Monitor> {
+    let sel = selector.trim();
+    if sel.is_empty() {
+        return None;
+    }
+    if let Some(m) = monitors.iter().find(|m| m.name.eq_ignore_ascii_case(sel)) {
+        return Some(m);
+    }
+    let lower = sel.to_lowercase();
+    monitors.iter().find(|m| {
+        let haystack =
+            format!("{} {} {} {}", m.description, m.make, m.model, m.serial).to_lowercase();
+        haystack.contains(&lower)
+    })
+}
+
+/// A line of outcome, collected so the CLI can print it and the MCP server can return it.
+#[derive(Debug, Default)]
+pub struct Report {
+    pub launched: u32,
+    pub adopted: u32,
+    pub bound: u32,
+    pub closed: u32,
+    pub notes: Vec<String>,
+}
+
+impl Report {
+    fn note(&mut self, msg: impl Into<String>) {
+        self.notes.push(msg.into());
+    }
+}
+
+/// Resolve the raw workspace target for a group's focus setting.
+fn focus_target(group: &Group) -> Option<String> {
+    if let Some(focus) = &group.focus {
+        // A workspace name wins; otherwise treat it as a raw target.
+        if let Some(ws) = group
+            .workspaces
+            .iter()
+            .find(|w| w.name.as_deref() == Some(focus.as_str()))
+        {
+            return Some(ws.target.clone());
+        }
+        return Some(focus.clone());
+    }
+    group.workspaces.first().map(|w| w.target.clone())
+}
+
+/// Bring a group up: adopt and launch its windows, bind its workspaces to their monitors, then
+/// focus it (unless `focus` is false).
+///
+/// Reaching the compositor at all (listing monitors, clients and workspaces) is required and
+/// fails the call. Beyond that, the individual adopt / launch / bind / focus steps are
+/// best-effort: a failure is recorded in the report's `notes` and the rest proceeds, so one
+/// stubborn window never aborts bringing up the rest of the group.
+pub fn activate(settings: &Settings, group: &Group, focus: bool) -> Result<Report> {
+    log::info!("activating group {:?}", group.name);
+    let mut report = Report::default();
+    let monitors = hypr::monitors()?;
+    let mut clients = hypr::clients()?;
+
+    // Compile matchers once.
+    let mut per_ws: Vec<Vec<(Matcher, &Window)>> = Vec::with_capacity(group.workspaces.len());
+    for ws in &group.workspaces {
+        let mut v = Vec::with_capacity(ws.windows.len());
+        for win in &ws.windows {
+            v.push((Matcher::new(win)?, win));
+        }
+        per_ws.push(v);
+    }
+
+    // 1. Adopt strays and launch what is missing.
+    for (ws, matchers) in group.workspaces.iter().zip(&per_ws) {
+        let target = &ws.target;
+        for (matcher, win) in matchers {
+            let matching: Vec<&Client> = clients.iter().filter(|c| matcher.matches(c)).collect();
+            let on_target = matching
+                .iter()
+                .filter(|c| same_workspace(&c.workspace.id, &c.workspace.name, target))
+                .count();
+
+            if win.adopt {
+                for c in &matching {
+                    if !same_workspace(&c.workspace.id, &c.workspace.name, target) {
+                        if hypr::move_to_workspace_silent(&c.address, target).is_ok() {
+                            report.adopted += 1;
+                        } else {
+                            report.note(format!("workspace {target}: could not adopt {}", c.class));
+                        }
+                    }
+                }
+            }
+
+            let present = if win.adopt { matching.len() } else { on_target };
+            let need = win.count.saturating_sub(present);
+            for _ in 0..need {
+                if win.launch.is_empty() {
+                    report.note(format!(
+                        "workspace {target}: no window matches {} and it has no launch command",
+                        describe_win(win)
+                    ));
+                    break;
+                }
+                match hypr::exec_on_workspace(target, &win.launch) {
+                    Ok(()) => report.launched += 1,
+                    Err(e) => report.note(format!(
+                        "workspace {target}: launch `{}` failed: {e}",
+                        win.launch.join(" ")
+                    )),
+                }
+            }
+        }
+    }
+
+    // 2. Settle: keep adopting late/relocated windows until nothing moves for `settle_secs` or
+    // `deadline_secs` passes. Only runs when some spec can adopt.
+    let adoptable: Vec<(usize, &Matcher, &str)> = group
+        .workspaces
+        .iter()
+        .zip(&per_ws)
+        .enumerate()
+        .flat_map(|(i, (ws, matchers))| {
+            matchers
+                .iter()
+                .filter(|(_, w)| w.adopt)
+                .map(move |(m, _)| (i, m, ws.target.as_str()))
+        })
+        .collect();
+    if !adoptable.is_empty() && (report.launched > 0 || report.adopted > 0) {
+        // Config validation already bounds these; try_from keeps a bad value (inf/NaN/overflow)
+        // from ever panicking here, falling back to the Settings defaults (45 s / 6 s).
+        let deadline = Instant::now()
+            + Duration::try_from_secs_f64(settings.deadline_secs)
+                .unwrap_or_else(|_| Duration::from_secs(45));
+        let settle = Duration::try_from_secs_f64(settings.settle_secs)
+            .unwrap_or_else(|_| Duration::from_secs(6));
+        let mut last_move = Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(400));
+            clients = hypr::clients().unwrap_or(clients);
+            let mut moved = false;
+            let mut claimed: HashSet<String> = HashSet::new();
+            for (_, matcher, target) in &adoptable {
+                for c in &clients {
+                    if claimed.contains(&c.address) {
+                        continue;
+                    }
+                    if matcher.matches(c)
+                        && !same_workspace(&c.workspace.id, &c.workspace.name, target)
+                        && hypr::move_to_workspace_silent(&c.address, target).is_ok()
+                    {
+                        report.adopted += 1;
+                        moved = true;
+                        claimed.insert(c.address.clone());
+                    }
+                }
+            }
+            let now = Instant::now();
+            if moved {
+                last_move = now;
+            }
+            if now >= deadline || now.duration_since(last_move) >= settle {
+                break;
+            }
+        }
+    }
+
+    // 3. Bind workspaces to their monitors (only ones that now exist).
+    let live = hypr::workspaces()?;
+    for ws in &group.workspaces {
+        let Some(sel) = &ws.monitor else { continue };
+        let exists = live
+            .iter()
+            .any(|w| same_workspace(&w.id, &w.name, &ws.target));
+        if !exists {
+            continue;
+        }
+        match resolve_monitor(sel, &monitors) {
+            Some(mon) => {
+                if hypr::move_workspace_to_monitor(&ws.target, &mon.name).is_ok() {
+                    report.bound += 1;
+                }
+            }
+            None => report.note(format!(
+                "workspace {}: no connected monitor matches {sel:?}",
+                ws.target
+            )),
+        }
+    }
+
+    // 4. Focus the group (best-effort: everything is already up).
+    if focus
+        && let Some(target) = focus_target(group)
+        && let Err(e) = hypr::focus_workspace(&target)
+    {
+        report.note(format!("could not focus workspace {target}: {e}"));
+    }
+
+    log::debug!(
+        "group {:?} up: launched {}, adopted {}, bound {}",
+        group.name,
+        report.launched,
+        report.adopted,
+        report.bound
+    );
+    Ok(report)
+}
+
+/// Take a group down: close the windows it owns. A workspace with window specs closes only the
+/// windows matching them; a workspace with no specs closes every window on it (the group owns
+/// that desktop). Windows are asked to close the way Super+W does.
+pub fn park(group: &Group) -> Result<Report> {
+    log::info!("parking group {:?}", group.name);
+    let mut report = Report::default();
+    let clients = hypr::clients()?;
+    for ws in &group.workspaces {
+        let matchers: Vec<Matcher> = ws.windows.iter().map(Matcher::new).collect::<Result<_>>()?;
+        for c in &clients {
+            if !same_workspace(&c.workspace.id, &c.workspace.name, &ws.target) {
+                continue;
+            }
+            let owns = matchers.is_empty() || matchers.iter().any(|m| m.matches(c));
+            if owns && hypr::close_window(&c.address).is_ok() {
+                report.closed += 1;
+            }
+        }
+    }
+    log::debug!("group {:?} down: closed {}", group.name, report.closed);
+    Ok(report)
+}
+
+/// The live state of one group.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct GroupStatus {
+    pub name: String,
+    /// How many of the group's workspaces currently exist with at least one window.
+    pub workspaces_present: usize,
+    pub workspaces_total: usize,
+    /// How many matching windows are currently open across the group.
+    pub windows_present: usize,
+    /// The sum of the group's `count`s — how many it expects.
+    pub windows_expected: usize,
+    /// True when the group looks fully up: it expects windows and at least that many are open.
+    pub active: bool,
+}
+
+/// The whole live picture a bar needs in one object: what is focused and the state of every
+/// group. Serialised to `hyprgroup status --json`, streamed by `hyprgroup watch`, and written
+/// to `$XDG_RUNTIME_DIR/hyprgroup/state.json` so a bar widget can read a file or follow a pipe.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct EstateStatus {
+    /// The focused workspace's id.
+    pub focused_workspace: i64,
+    /// The focused workspace's name.
+    pub focused_workspace_name: String,
+    /// The connector of the focused monitor.
+    pub focused_monitor: String,
+    /// Names of the groups that own the focused workspace (usually zero or one).
+    pub focused_groups: Vec<String>,
+    pub groups: Vec<GroupStatus>,
+}
+
+/// Compute the live status of every group in one pass over the current clients/workspaces.
+pub fn status(groups: &[Group]) -> Result<Vec<GroupStatus>> {
+    let clients = hypr::clients()?;
+    let live = hypr::workspaces()?;
+    groups
+        .iter()
+        .map(|g| group_status(g, &clients, &live))
+        .collect()
+}
+
+/// Compute the full bar-facing status: focus plus every group's state, in one pass.
+pub fn full_status(groups: &[Group]) -> Result<EstateStatus> {
+    let clients = hypr::clients()?;
+    let live = hypr::workspaces()?;
+    let monitors = hypr::monitors()?;
+    let focused = monitors.iter().find(|m| m.focused);
+    let (fw_id, fw_name, fmon) = match focused {
+        Some(m) => (
+            m.active_workspace.id,
+            m.active_workspace.name.clone(),
+            m.name.clone(),
+        ),
+        None => (0, String::new(), String::new()),
+    };
+    let group_statuses: Vec<GroupStatus> = groups
+        .iter()
+        .map(|g| group_status(g, &clients, &live))
+        .collect::<Result<_>>()?;
+    let focused_groups = groups
+        .iter()
+        .filter(|g| {
+            g.workspaces
+                .iter()
+                .any(|w| same_workspace(&fw_id, &fw_name, &w.target))
+        })
+        .map(|g| g.name.clone())
+        .collect();
+    Ok(EstateStatus {
+        focused_workspace: fw_id,
+        focused_workspace_name: fw_name,
+        focused_monitor: fmon,
+        focused_groups,
+        groups: group_statuses,
+    })
+}
+
+/// Atomically write the bar state file at `$XDG_RUNTIME_DIR/hyprgroup/state.json`. Best-effort:
+/// a bar reads it, nothing depends on it existing.
+pub fn write_state_file(status: &EstateStatus) -> Result<std::path::PathBuf> {
+    let path = runtime_dir().join("hyprgroup").join("state.json");
+    crate::config::write_atomic(&path, &serde_json::to_vec(status)?)?;
+    Ok(path)
+}
+
+/// `$XDG_RUNTIME_DIR`, else `/run/user/<uid>`.
+pub fn runtime_dir() -> std::path::PathBuf {
+    if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR")
+        && !dir.is_empty()
+    {
+        return std::path::PathBuf::from(dir);
+    }
+    // SAFETY: getuid is always safe and never fails.
+    let uid = unsafe { libc::getuid() };
+    std::path::PathBuf::from(format!("/run/user/{uid}"))
+}
+
+fn group_status(
+    group: &Group,
+    clients: &[Client],
+    live: &[hypr::Workspace],
+) -> Result<GroupStatus> {
+    let mut windows_present = 0usize;
+    let mut windows_expected = 0usize;
+    let mut satisfied = true;
+    let mut present_ws = HashSet::new();
+
+    for ws in &group.workspaces {
+        if live
+            .iter()
+            .any(|w| same_workspace(&w.id, &w.name, &ws.target) && w.windows > 0)
+        {
+            present_ws.insert(ws.target.clone());
+        }
+        for win in &ws.windows {
+            windows_expected += win.count;
+            let matcher = Matcher::new(win)?;
+            let hits = clients.iter().filter(|c| matcher.matches(c)).count();
+            windows_present += hits.min(win.count);
+            if hits < win.count {
+                satisfied = false;
+            }
+        }
+    }
+
+    Ok(GroupStatus {
+        name: group.name.clone(),
+        workspaces_present: present_ws.len(),
+        workspaces_total: group.workspaces.len(),
+        windows_present,
+        windows_expected,
+        active: windows_expected > 0 && satisfied,
+    })
+}
+
+/// Move a single window (by its Hyprland address) to a workspace, without focusing it.
+pub fn move_window(address: &str, target: &str) -> Result<()> {
+    hypr::move_to_workspace_silent(address, target)
+}
+
+/// True when a client/workspace reference (id + name) denotes the target string, which may be
+/// either a numeric id or a workspace name.
+fn same_workspace(id: &i64, name: &str, target: &str) -> bool {
+    if let Ok(n) = target.parse::<i64>() {
+        return *id == n;
+    }
+    name == target || name == target.trim_start_matches("name:")
+}
+
+fn describe_win(win: &Window) -> String {
+    if let Some(c) = &win.class {
+        format!("class {c:?}")
+    } else if !win.launch.is_empty() {
+        format!("`{}`", win.launch.join(" "))
+    } else {
+        "(unspecified window)".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hypr::WorkspaceRef;
+
+    fn client(class: &str, title: &str, ws_id: i64) -> Client {
+        Client {
+            address: format!("0x{class}"),
+            class: class.into(),
+            title: title.into(),
+            pid: 0,
+            mapped: true,
+            hidden: false,
+            floating: false,
+            workspace: WorkspaceRef {
+                id: ws_id,
+                name: format!("{ws_id}"),
+            },
+        }
+    }
+
+    #[test]
+    fn matcher_uses_class_and_title() {
+        let win = Window {
+            class: Some("^code$".into()),
+            title: Some("project".into()),
+            adopt: true,
+            count: 1,
+            ..Default::default()
+        };
+        let m = Matcher::new(&win).unwrap();
+        assert!(m.matches(&client("code", "my project", 4)));
+        assert!(!m.matches(&client("code", "other", 4)));
+        assert!(!m.matches(&client("chrome", "my project", 4)));
+    }
+
+    #[test]
+    fn launch_only_spec_matches_nothing() {
+        let win = Window {
+            launch: vec!["alacritty".into()],
+            adopt: false,
+            count: 1,
+            ..Default::default()
+        };
+        let m = Matcher::new(&win).unwrap();
+        assert!(!m.matches(&client("Alacritty", "", 1)));
+    }
+
+    fn ws(id: i64, windows: i64) -> hypr::Workspace {
+        hypr::Workspace {
+            id,
+            name: id.to_string(),
+            monitor: String::new(),
+            monitor_id: 0,
+            windows,
+        }
+    }
+
+    fn one_window_group(win: Window) -> Group {
+        Group {
+            name: "G".into(),
+            workspaces: vec![crate::config::Workspace {
+                target: "1".into(),
+                windows: vec![win],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn code_spec(count: usize) -> Window {
+        Window {
+            class: Some("^code$".into()),
+            adopt: true,
+            count,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn group_status_active_when_every_expected_window_is_present() {
+        let g = one_window_group(code_spec(1));
+        let s = group_status(&g, &[client("code", "", 1)], &[ws(1, 1)]).unwrap();
+        assert_eq!(s.windows_expected, 1);
+        assert_eq!(s.windows_present, 1);
+        assert_eq!(s.workspaces_present, 1);
+        assert_eq!(s.workspaces_total, 1);
+        assert!(s.active);
+    }
+
+    #[test]
+    fn group_status_inactive_when_short() {
+        let g = one_window_group(code_spec(2)); // expects two
+        let s = group_status(&g, &[client("code", "", 1)], &[ws(1, 1)]).unwrap();
+        assert_eq!(s.windows_expected, 2);
+        assert_eq!(s.windows_present, 1);
+        assert!(!s.active);
+    }
+
+    #[test]
+    fn group_status_caps_present_at_count_and_empty_ws_is_absent() {
+        let g = one_window_group(code_spec(1)); // expects one
+        // Two "code" windows open, but the workspace has 0 live windows reported.
+        let s = group_status(
+            &g,
+            &[client("code", "a", 1), client("code", "b", 1)],
+            &[ws(1, 0)],
+        )
+        .unwrap();
+        assert_eq!(s.windows_present, 1); // capped at count
+        assert_eq!(s.workspaces_present, 0); // ws has no windows → not "present"
+        assert!(s.active); // expected met regardless of ws window count
+    }
+
+    #[test]
+    fn focus_target_prefers_named_then_raw_then_first() {
+        let named = Group {
+            focus: Some("Tools".into()),
+            workspaces: vec![
+                crate::config::Workspace {
+                    name: Some("Tools".into()),
+                    target: "33".into(),
+                    ..Default::default()
+                },
+                crate::config::Workspace {
+                    target: "34".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(focus_target(&named).as_deref(), Some("33"));
+
+        let raw = one_window_group_focus(Some("42"));
+        assert_eq!(focus_target(&raw).as_deref(), Some("42"));
+
+        let default = one_window_group_focus(None);
+        assert_eq!(focus_target(&default).as_deref(), Some("1"));
+
+        assert_eq!(focus_target(&Group::default()), None);
+    }
+
+    fn one_window_group_focus(focus: Option<&str>) -> Group {
+        Group {
+            focus: focus.map(String::from),
+            workspaces: vec![crate::config::Workspace {
+                target: "1".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn same_workspace_matches_id_or_name() {
+        assert!(same_workspace(&33, "special", "33"));
+        assert!(!same_workspace(&33, "special", "34"));
+        assert!(same_workspace(&5, "notes", "notes"));
+        assert!(same_workspace(&5, "notes", "name:notes"));
+    }
+
+    #[test]
+    fn resolve_monitor_by_connector_and_description() {
+        let monitors = vec![
+            Monitor {
+                id: 0,
+                name: "DP-1".into(),
+                description: "Dell Inc. DELL U3219Q 716PWP2".into(),
+                make: "Dell".into(),
+                model: "U3219Q".into(),
+                serial: "716PWP2".into(),
+                focused: true,
+                active_workspace: WorkspaceRef::default(),
+            },
+            Monitor {
+                id: 1,
+                name: "DP-2".into(),
+                description: "Dell Inc. DELL U5226KW 2J42PF4".into(),
+                make: "Dell".into(),
+                model: "U5226KW".into(),
+                serial: "2J42PF4".into(),
+                focused: false,
+                active_workspace: WorkspaceRef::default(),
+            },
+        ];
+        assert_eq!(resolve_monitor("dp-2", &monitors).unwrap().name, "DP-2");
+        assert_eq!(resolve_monitor("U3219Q", &monitors).unwrap().name, "DP-1");
+        assert_eq!(resolve_monitor("U5226KW", &monitors).unwrap().name, "DP-2");
+        assert!(resolve_monitor("nope", &monitors).is_none());
+    }
+}

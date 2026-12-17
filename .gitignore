@@ -1,0 +1,6 @@
+/target/
+/.worktrees/
+/dist/
+*.pkg.tar.*
+*.tmp
+/.cargo/config.toml
