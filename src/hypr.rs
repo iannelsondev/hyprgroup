@@ -35,6 +35,10 @@ pub struct Monitor {
 /// A workspace as a monitor reports its active one, or a client its home.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct WorkspaceRef {
+    /// Hyprland omits this for a client on a *named* workspace (it reports `address`/`name`
+    /// only), so it must default; numbered workspaces always carry it. Matching keys off `name`
+    /// for named targets, so a defaulted `0` here is never consulted for those clients.
+    #[serde(default)]
     pub id: i64,
     #[serde(default)]
     pub name: String,
@@ -43,6 +47,9 @@ pub struct WorkspaceRef {
 /// An existing workspace.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Workspace {
+    /// Omitted by Hyprland for a *named* workspace (see [`WorkspaceRef::id`]); defaults, and
+    /// matching keys off `name` for those, so a defaulted `0` is never consulted for them.
+    #[serde(default)]
     pub id: i64,
     #[serde(default)]
     pub name: String,
@@ -479,5 +486,32 @@ mod tests {
             lua_exec_on_workspace("5", r#"echo "hi""#),
             r#"hl.dsp.exec_cmd("echo \"hi\"", { workspace = "5 silent" })"#
         );
+    }
+
+    #[test]
+    fn parses_clients_on_named_and_numbered_workspaces() {
+        // Hyprland 0.57 omits `workspace.id` for a client on a *named* workspace (it reports
+        // `address`/`name` only); a numbered workspace carries `id`. Both must parse (#12).
+        let json = r#"[
+            {"address":"0xaaa","class":"org.omarchy.opencode","title":"OpenCode","pid":100,
+             "workspace":{"address":"OPC","type":"normal","name":"OPC"}},
+            {"address":"0xbbb","class":"kitty","title":"~","pid":200,
+             "workspace":{"address":"20","id":20,"type":"normal","name":"20"}}
+        ]"#;
+        let clients: Vec<Client> = serde_json::from_str(json).expect("clients parse");
+        assert_eq!(clients[0].workspace.id, 0, "named workspace: id defaults");
+        assert_eq!(clients[0].workspace.name, "OPC");
+        assert_eq!(clients[1].workspace.id, 20, "numbered workspace: id kept");
+        assert_eq!(clients[1].workspace.name, "20");
+
+        // `hyprctl -j workspaces` omits `id` for named workspaces the same way.
+        let ws_json = r#"[
+            {"name":"OPC","monitor":"DP-2","monitorID":1,"windows":1},
+            {"id":20,"name":"20","monitor":"DP-2","monitorID":1,"windows":2}
+        ]"#;
+        let workspaces: Vec<Workspace> = serde_json::from_str(ws_json).expect("workspaces parse");
+        assert_eq!(workspaces[0].id, 0);
+        assert_eq!(workspaces[0].name, "OPC");
+        assert_eq!(workspaces[1].id, 20);
     }
 }
