@@ -90,8 +90,10 @@ pub fn import(name: &str, path: &Path) -> Result<Group> {
             };
             let target = target.to_string();
             let windows = slot_windows(slot);
-            // Skip purely descriptive, app-less slots — the group is about what runs.
-            if windows.is_empty() {
+            // Keep a window-less slot only when it carries a name: a named-but-empty desktop still
+            // wants its label on the bar. A slot with neither windows nor a name is nothing to
+            // import — the group is about what runs and what is labelled.
+            if windows.is_empty() && slot.name.is_none() {
                 continue;
             }
             workspaces.push(Workspace {
@@ -167,8 +169,9 @@ mod tests {
         let path = dir.path().join("desktop-layout.json");
         std::fs::write(&path, json).unwrap();
         let group = import("login", &path).unwrap();
-        // Edit (id 32) and Chat (id 39); the app-less "Empty" slot is skipped.
-        assert_eq!(group.workspaces.len(), 2);
+        // Edit (id 32), Chat (id 39), and the named-but-app-less "Empty" (id 40) — a named desktop
+        // is kept so the bar can label it, even though it launches nothing.
+        assert_eq!(group.workspaces.len(), 3);
         assert_eq!(group.workspaces[0].target, "32");
         assert_eq!(group.workspaces[0].name.as_deref(), Some("Edit"));
         assert_eq!(group.workspaces[1].target, "39");
@@ -177,6 +180,31 @@ mod tests {
             group.workspaces[1].monitor.as_deref(),
             Some("Example Display 32-inch")
         );
+        assert_eq!(group.workspaces[2].target, "40");
+        assert_eq!(group.workspaces[2].name.as_deref(), Some("Empty"));
+        assert!(group.workspaces[2].windows.is_empty());
+    }
+
+    #[test]
+    fn skips_slots_with_neither_windows_nor_name() {
+        let json = r#"{
+          "monitors": [{
+            "description": "Example",
+            "base": 10,
+            "workspaces": {
+              "1": { "name": "Named" },
+              "2": {}
+            }
+          }]
+        }"#;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("desktop-layout.json");
+        std::fs::write(&path, json).unwrap();
+        let group = import("login", &path).unwrap();
+        // The named slot is kept for its label; the anonymous app-less slot is nothing to import.
+        assert_eq!(group.workspaces.len(), 1);
+        assert_eq!(group.workspaces[0].target, "11");
+        assert_eq!(group.workspaces[0].name.as_deref(), Some("Named"));
     }
 
     #[test]
