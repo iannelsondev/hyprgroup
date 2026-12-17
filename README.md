@@ -1,5 +1,11 @@
 # hyprgroup
 
+[![CI](https://github.com/iannelsondev/hyprgroup/actions/workflows/ci.yml/badge.svg)](https://github.com/iannelsondev/hyprgroup/actions/workflows/ci.yml)
+[![Release](https://github.com/iannelsondev/hyprgroup/actions/workflows/release.yml/badge.svg)](https://github.com/iannelsondev/hyprgroup/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/iannelsondev/hyprgroup?sort=semver)](https://github.com/iannelsondev/hyprgroup/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/iannelsondev/hyprgroup)](LICENSE)
+[![MSRV](https://img.shields.io/badge/MSRV-1.90-blue)](Cargo.toml)
+
 **Named groups of [Hyprland](https://hyprland.org/) virtual desktops.** A *group* is a named
 arrangement of workspaces — which workspaces, on which monitors, running which apps. Bring a group
 up and its apps launch (or are adopted) onto their workspaces and the view jumps to it; take it
@@ -55,9 +61,10 @@ be on `PATH` at runtime.
 
 ### Arch Linux
 
-`packaging/arch/` has two recipes — `PKGBUILD` (builds from the source tag) and `PKGBUILD-bin`
-(installs the prebuilt static binary). Copy one into an empty directory as `PKGBUILD` and run
-`makepkg -si`.
+Two AUR packages: **`hyprgroup`** installs the prebuilt static binary, **`hyprgroup-git`**
+builds from the latest source. With an AUR helper: `yay -S hyprgroup` (or `yay -S hyprgroup-git`).
+The recipes also live in-repo under `packaging/arch/` (`PKGBUILD` and `PKGBUILD-git`) — copy one
+into an empty directory as `PKGBUILD` and run `makepkg -si`.
 
 ### From source
 

@@ -1,6 +1,7 @@
 # Maintainer: iannelsondev <11476376+iannelsondev@users.noreply.github.com>
-# Builds hyprgroup from the tagged source release. For a prebuilt static binary, see the
-# hyprgroup-bin recipe alongside this one.
+# The prebuilt static (musl) hyprgroup binary from the tagged GitHub release.
+# To build from source instead, use the hyprgroup-git recipe alongside this one.
+# The release pipeline fills in the real sha256sums_* for each tag (updpkgsums).
 pkgname=hyprgroup
 pkgver=0.2.0
 pkgrel=1
@@ -9,44 +10,21 @@ arch=('x86_64' 'aarch64')
 url="https://github.com/iannelsondev/hyprgroup"
 license=('MIT')
 depends=('hyprland')
-makedepends=('cargo')
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
-options=('!debug')
-
-prepare() {
-  cd "$pkgname-$pkgver"
-  export RUSTUP_TOOLCHAIN=stable
-  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
-}
-
-build() {
-  cd "$pkgname-$pkgver"
-  export RUSTUP_TOOLCHAIN=stable
-  export CARGO_TARGET_DIR=target
-  cargo build --frozen --release
-}
-
-check() {
-  cd "$pkgname-$pkgver"
-  export RUSTUP_TOOLCHAIN=stable
-  cargo test --frozen --release
-}
+conflicts=('hyprgroup-git')
+_rel="$url/releases/download/v$pkgver"
+source_x86_64=("$_rel/hyprgroup-$pkgver-linux-x86_64.tar.gz")
+source_aarch64=("$_rel/hyprgroup-$pkgver-linux-aarch64.tar.gz")
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
 
 package() {
-  cd "$pkgname-$pkgver"
-  install -Dm755 target/release/hyprgroup "$pkgdir/usr/bin/hyprgroup"
-  install -Dm644 packaging/hyprgroup.desktop "$pkgdir/usr/share/applications/hyprgroup.desktop"
-  install -Dm644 packaging/hyprgroup.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/hyprgroup.svg"
-  install -Dm644 packaging/hyprgroup-watch.service "$pkgdir/usr/lib/systemd/user/hyprgroup-watch.service"
-  install -Dm644 packaging/hyprgroup-restart.hook "$pkgdir/usr/share/libalpm/hooks/hyprgroup-restart.hook"
-  install -Dm755 packaging/hyprgroup-restart "$pkgdir/usr/lib/hyprgroup/restart-sessions"
-  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
-  # Optional omarchy-shell bar widget (linked in by its own install.sh).
-  local plug="$pkgdir/usr/share/hyprgroup/omarchy-plugin"
-  install -Dm644 omarchy-plugin/manifest.json "$plug/manifest.json"
-  install -Dm644 omarchy-plugin/BarWidget.qml "$plug/BarWidget.qml"
-  install -Dm644 omarchy-plugin/README.md "$plug/README.md"
-  install -Dm755 omarchy-plugin/install.sh "$plug/install.sh"
+  case "$CARCH" in
+    x86_64)  local arch_label=x86_64 ;;
+    aarch64) local arch_label=aarch64 ;;
+  esac
+  local prefix="hyprgroup-$pkgver-linux-$arch_label"
+  # The tarball holds a relocatable bin/ lib/ share/ tree; map it onto /usr.
+  install -Dm755 "$prefix/bin/hyprgroup" "$pkgdir/usr/bin/hyprgroup"
+  cp -a "$prefix/share/." "$pkgdir/usr/share/"
+  cp -a "$prefix/lib/." "$pkgdir/usr/lib/"
 }

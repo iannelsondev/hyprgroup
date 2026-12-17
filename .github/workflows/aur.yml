@@ -1,0 +1,62 @@
+name: Publish to AUR
+
+# Publishes both AUR packages when a release is published, and can be run by hand for an
+# existing tag. Dormant until the PUBLISH_AUR repository variable is set to "true" and the
+# AUR_SSH_PRIVATE_KEY secret exists.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.2.0)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  aur:
+    name: ${{ matrix.pkgname }}
+    if: ${{ vars.PUBLISH_AUR == 'true' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pkgname: hyprgroup          # prebuilt static binary
+            pkgbuild: packaging/arch/PKGBUILD
+            updpkgsums: "true"
+            vcs: "false"
+          - pkgname: hyprgroup-git      # built from source (VCS)
+            pkgbuild: packaging/arch/PKGBUILD-git
+            updpkgsums: "false"
+            vcs: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - name: stage PKGBUILD at the release version
+        id: stage
+        env:
+          TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          dir="$RUNNER_TEMP/aur/${{ matrix.pkgname }}"
+          mkdir -p "$dir"
+          cp "${{ matrix.pkgbuild }}" "$dir/PKGBUILD"
+          # The VCS package derives its version with pkgver(); only the binary package pins it.
+          if [ "${{ matrix.vcs }}" != "true" ]; then
+            sed -i "s/^pkgver=.*/pkgver=$version/" "$dir/PKGBUILD"
+          fi
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+      - name: publish ${{ matrix.pkgname }}
+        uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
+        with:
+          pkgname: ${{ matrix.pkgname }}
+          pkgbuild: ${{ steps.stage.outputs.dir }}/PKGBUILD
+          updpkgsums: ${{ matrix.updpkgsums }}
+          test: false
+          commit_username: iannelsondev
+          commit_email: 11476376+iannelsondev@users.noreply.github.com
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: "Update to ${{ github.event.release.tag_name || github.event.inputs.tag }}"

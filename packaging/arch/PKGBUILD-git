@@ -1,0 +1,60 @@
+# Maintainer: iannelsondev <11476376+iannelsondev@users.noreply.github.com>
+# Builds hyprgroup from the latest git commit. For the prebuilt static binary, use the
+# hyprgroup recipe alongside this one.
+pkgname=hyprgroup-git
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Groupings of Hyprland virtual desktops: define, activate and capture named workspace groups (git)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/iannelsondev/hyprgroup"
+license=('MIT')
+depends=('hyprland')
+makedepends=('cargo' 'git')
+provides=('hyprgroup')
+conflicts=('hyprgroup')
+source=("$pkgname::git+https://github.com/iannelsondev/hyprgroup.git")
+sha256sums=('SKIP')
+options=('!debug')
+
+pkgver() {
+  cd "$pkgname"
+  git describe --long --tags --abbrev=7 2>/dev/null \
+    | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' \
+    || printf "r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --frozen --release
+}
+
+package() {
+  cd "$pkgname"
+  install -Dm755 target/release/hyprgroup "$pkgdir/usr/bin/hyprgroup"
+  install -Dm644 packaging/hyprgroup.desktop "$pkgdir/usr/share/applications/hyprgroup.desktop"
+  install -Dm644 packaging/hyprgroup.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/hyprgroup.svg"
+  install -Dm644 packaging/hyprgroup-watch.service "$pkgdir/usr/lib/systemd/user/hyprgroup-watch.service"
+  install -Dm644 packaging/hyprgroup-restart.hook "$pkgdir/usr/share/libalpm/hooks/hyprgroup-restart.hook"
+  install -Dm755 packaging/hyprgroup-restart "$pkgdir/usr/lib/hyprgroup/restart-sessions"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/hyprgroup/LICENSE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/hyprgroup/README.md"
+  local plug="$pkgdir/usr/share/hyprgroup/omarchy-plugin"
+  install -Dm644 omarchy-plugin/manifest.json "$plug/manifest.json"
+  install -Dm644 omarchy-plugin/BarWidget.qml "$plug/BarWidget.qml"
+  install -Dm644 omarchy-plugin/README.md "$plug/README.md"
+  install -Dm755 omarchy-plugin/install.sh "$plug/install.sh"
+}
