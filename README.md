@@ -112,6 +112,9 @@ Run with no arguments to list the groups and their live state. Everything else i
 | `hyprgroup up NAME [--no-focus]` | Bring a group up: launch/adopt its windows, bind monitors, focus it |
 | `hyprgroup down NAME` | Take a group down: close the windows it owns |
 | `hyprgroup toggle NAME [--no-focus]` | Up if it is down, down if it is up |
+| `hyprgroup regroup` | Move windows stranded on workspaces no configured slot owns back to their slots — for a `monitor.added` hook, after a monitor returns |
+| `hyprgroup park [--session ID] NAMES…` | Suspend the named desktops: close their windows (and `SIGTERM` a window-less `process` after a grace), remembering what ran |
+| `hyprgroup unpark` | Reopen exactly what `park` closed, placed silently |
 | `hyprgroup capture NAME [--monitor M] [--include-empty] [--replace]` | Snapshot the live desktop into a group |
 | `hyprgroup delete NAME [--keep-windows]` | Delete a group (takes it down first unless `--keep-windows`; alias `rm`) |
 | `hyprgroup import-layout [--name login] [--file F] [--replace]` | Build a group from an Omarchy `desktop-layout.json` |
@@ -208,8 +211,28 @@ focus = "Editor"
 ```
 
 Window-spec fields: `launch` (argv; empty = match-only), `class` / `title` (regexes), `cmdline`
-(substring of the process command line, to tell apart windows of one class), `adopt` (default
-true), `count` (default 1, capped at 64).
+(substring of the process command line, to tell apart windows of one class), `process` (a regex
+over process command lines — a matching process still running after a grace is sent `SIGTERM` when
+the workspace is parked, for an app that lives on with no window), `adopt` (default true), `count`
+(default 1, capped at 64).
+
+A workspace may carry just a `name` and `target` with no windows: a named desktop that launches
+nothing but is still labelled on the bar.
+
+### Suspending desktops (`park` / `unpark`)
+
+`hyprgroup park [--session ID] NAMES…` closes the named desktops' windows and remembers what was
+running, so `hyprgroup unpark` reopens exactly that, launched silently so the view never moves.
+A spec's `process` regex lets an app that keeps a background process alive after its window closes
+be sent `SIGTERM` after a short grace (hyprgroup never signals its own process). Parking a
+`--session` already parked is a no-op, so a config reload mid-session cannot re-park an app you
+reopened by hand. Use it to free resources for something heavy — a game, say — and restore the
+desktop when it exits:
+
+```sh
+hyprgroup park --session "$GAME_PID" Radio Camera   # from a window-open hook
+hyprgroup unpark                                    # from the matching window-close hook
+```
 
 ## Bar and shell integration
 
@@ -250,6 +273,19 @@ Three ways to consume it:
   ```
 
 - **Anything else** can read the state file or shell out to `hyprgroup status --json`.
+
+### Workspace labels
+
+So a bar can show named desktops rather than bare numbers, the watcher also writes
+`$XDG_RUNTIME_DIR/hyprgroup/workspaces.json` whenever the config's labels change — an ordered,
+de-duplicated list of the workspaces that have a numeric target, each with its human `name`:
+
+```json
+{ "workspaces": [ { "id": 1, "name": "Mail" }, { "id": 2, "name": "Web" } ] }
+```
+
+The order is the order the workspaces appear in the config, so arranging the config arranges the
+bar. It is derived from the config alone, so it is correct even before anything is brought up.
 
 ## MCP server
 
