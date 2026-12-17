@@ -122,6 +122,7 @@ fn distinct_windows(clients: &[&Client]) -> Vec<Window> {
                 class: Some(format!("^{}$", regex::escape(&class))),
                 title: None,
                 cmdline: None,
+                process: None,
                 // More than one window of a class we cannot tell apart: don't adopt (each
                 // launch claims a fresh window), as the login layout does for terminals.
                 adopt: count == 1,
