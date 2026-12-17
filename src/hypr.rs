@@ -7,6 +7,7 @@
 //! so hyprgroup and that tooling agree on what a workspace and a client are.
 
 use std::process::Command;
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -149,59 +150,192 @@ pub fn clients() -> Result<Vec<Client>> {
     query("clients")
 }
 
-/// A single `hyprctl dispatch <dispatcher> <args...>` call.
-pub fn dispatch(args: &[&str]) -> Result<()> {
+/// Which `hyprctl dispatch` calling convention the running compositor speaks.
+///
+/// Hyprland 0.57 replaced the string dispatcher syntax (`hyprctl dispatch workspace 2`) with a
+/// Lua one (`hyprctl dispatch 'hl.dsp.focus({ workspace = "2" })'`). The old form is rejected on
+/// 0.57+ and the new form is unknown before it, so hyprgroup detects which the live Hyprland
+/// accepts and builds every dispatch to match rather than pinning a version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DispatchMode {
+    /// Pre-0.57: `hyprctl dispatch <dispatcher> <args...>`.
+    Legacy,
+    /// 0.57+: `hyprctl dispatch '<lua dispatcher expression>'`.
+    Lua,
+}
+
+/// The detected dispatch convention, probed once and cached for the life of the process.
+static DISPATCH_MODE: OnceLock<DispatchMode> = OnceLock::new();
+
+/// Detect which dispatch convention the running Hyprland accepts, caching the result.
+///
+/// `hl.dsp.no_op()` is a do-nothing dispatcher that exists only under the Lua engine, so it
+/// succeeds (printing `ok`) on 0.57+ and errors on older compositors. A probe that cannot run
+/// `hyprctl` at all falls back to [`DispatchMode::Legacy`]; the real dispatch that follows then
+/// surfaces the underlying failure with its own context.
+fn dispatch_mode() -> DispatchMode {
+    *DISPATCH_MODE.get_or_init(|| {
+        let speaks_lua = Command::new("hyprctl")
+            .args(["dispatch", "hl.dsp.no_op()"])
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .is_some_and(|out| String::from_utf8_lossy(&out.stdout).trim() == "ok");
+        if speaks_lua {
+            DispatchMode::Lua
+        } else {
+            DispatchMode::Legacy
+        }
+    })
+}
+
+/// Run `hyprctl dispatch <args...>`, treating anything but an `ok` result as an error. `args` is
+/// a bare dispatcher and its parameters under [`DispatchMode::Legacy`], or a single Lua
+/// dispatcher expression under [`DispatchMode::Lua`]; either way it is passed to `hyprctl` as
+/// separate arguments, never through a shell.
+fn run_dispatch(args: &[&str]) -> Result<()> {
     log::trace!("hyprctl dispatch {}", args.join(" "));
     let output = Command::new("hyprctl")
         .arg("dispatch")
         .args(args)
         .output()
         .context("running `hyprctl dispatch`")?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let trimmed = stdout.trim();
     if !output.status.success() {
+        // Hyprland prints Lua dispatch errors on stdout and plainer ones on stderr; report both.
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail: Vec<&str> = [stderr.trim(), trimmed]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect();
         bail!(
             "hyprctl dispatch {} failed: {}",
             args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
+            detail.join("; ")
         );
     }
-    // hyprctl prints "ok" on success and the error text (still exit 0 for some) otherwise.
-    let out = String::from_utf8_lossy(&output.stdout);
-    let trimmed = out.trim();
+    // hyprctl prints "ok" on success and the error text (sometimes still exit 0) otherwise.
     if !trimmed.is_empty() && trimmed != "ok" {
         return Err(anyhow!("hyprctl dispatch {}: {trimmed}", args.join(" ")));
     }
     Ok(())
 }
 
-/// Launch `argv` so its first window opens on `workspace`, without moving the view there.
-/// Uses Hyprland's `exec` with a `[workspace N silent]` rule, so the window is placed at
-/// creation rather than opened-then-moved.
+/// Launch `argv` so its first window opens on `workspace`, without moving the view there — an
+/// `exec` with a `workspace … silent` rule, so the window is placed at creation rather than
+/// opened-then-moved.
 pub fn exec_on_workspace(workspace: &str, argv: &[String]) -> Result<()> {
-    let rule = format!("[workspace {workspace} silent]");
     let command = shell_join(argv);
-    dispatch(&["exec", &rule, &command])
+    match dispatch_mode() {
+        DispatchMode::Legacy => {
+            run_dispatch(&["exec", &format!("[workspace {workspace} silent]"), &command])
+        }
+        DispatchMode::Lua => run_dispatch(&[&lua_exec_on_workspace(workspace, &command)]),
+    }
 }
 
 /// Move a mapped window to `workspace` without focusing it.
 pub fn move_to_workspace_silent(address: &str, workspace: &str) -> Result<()> {
-    let arg = format!("{workspace},address:{address}");
-    dispatch(&["movetoworkspacesilent", &arg])
+    match dispatch_mode() {
+        DispatchMode::Legacy => run_dispatch(&[
+            "movetoworkspacesilent",
+            &format!("{workspace},address:{address}"),
+        ]),
+        DispatchMode::Lua => run_dispatch(&[&lua_move_to_workspace_silent(address, workspace)]),
+    }
 }
 
 /// Bind an existing workspace to a monitor (by connector or any monitor selector Hyprland
-/// accepts). No-op view change.
+/// accepts). No view change.
 pub fn move_workspace_to_monitor(workspace: &str, monitor: &str) -> Result<()> {
-    dispatch(&["moveworkspacetomonitor", &format!("{workspace} {monitor}")])
+    match dispatch_mode() {
+        DispatchMode::Legacy => {
+            run_dispatch(&["moveworkspacetomonitor", &format!("{workspace} {monitor}")])
+        }
+        DispatchMode::Lua => run_dispatch(&[&lua_move_workspace_to_monitor(workspace, monitor)]),
+    }
 }
 
 /// Focus a workspace (switches the active monitor to it if need be).
 pub fn focus_workspace(workspace: &str) -> Result<()> {
-    dispatch(&["workspace", workspace])
+    match dispatch_mode() {
+        DispatchMode::Legacy => run_dispatch(&["workspace", workspace]),
+        DispatchMode::Lua => run_dispatch(&[&lua_focus_workspace(workspace)]),
+    }
 }
 
 /// Ask a window to close, the way Super+W does (the application may still prompt to save).
 pub fn close_window(address: &str) -> Result<()> {
-    dispatch(&["closewindow", &format!("address:{address}")])
+    match dispatch_mode() {
+        DispatchMode::Legacy => run_dispatch(&["closewindow", &format!("address:{address}")]),
+        DispatchMode::Lua => run_dispatch(&[&lua_close_window(address)]),
+    }
+}
+
+// Lua dispatcher expressions for Hyprland 0.57+. Each returns one Lua expression that is handed
+// to `hyprctl dispatch` as a single argument — never a shell. Selectors and command lines go
+// through `lua_quote`, so a quote or backslash in a value cannot break out of the expression.
+
+/// `exec_on_workspace` as a Lua `exec_cmd` dispatcher carrying a silent workspace rule.
+fn lua_exec_on_workspace(workspace: &str, command: &str) -> String {
+    format!(
+        "hl.dsp.exec_cmd({}, {{ workspace = {} }})",
+        lua_quote(command),
+        lua_quote(&format!("{workspace} silent")),
+    )
+}
+
+/// `move_to_workspace_silent` as a Lua `window.move` dispatcher that does not follow the window.
+fn lua_move_to_workspace_silent(address: &str, workspace: &str) -> String {
+    format!(
+        "hl.dsp.window.move({{ workspace = {}, window = {}, follow = false }})",
+        lua_quote(workspace),
+        lua_quote(&format!("address:{address}")),
+    )
+}
+
+/// `move_workspace_to_monitor` as a Lua `workspace.move` dispatcher.
+fn lua_move_workspace_to_monitor(workspace: &str, monitor: &str) -> String {
+    format!(
+        "hl.dsp.workspace.move({{ workspace = {}, monitor = {} }})",
+        lua_quote(workspace),
+        lua_quote(monitor),
+    )
+}
+
+/// `focus_workspace` as a Lua `focus` dispatcher.
+fn lua_focus_workspace(workspace: &str) -> String {
+    format!("hl.dsp.focus({{ workspace = {} }})", lua_quote(workspace))
+}
+
+/// `close_window` as a Lua `window.close` dispatcher.
+fn lua_close_window(address: &str) -> String {
+    format!(
+        "hl.dsp.window.close({{ window = {} }})",
+        lua_quote(&format!("address:{address}")),
+    )
+}
+
+/// Quote `value` as a Lua double-quoted string literal, escaping everything that could break out
+/// of it. Control characters become 3-digit decimal escapes (`\ddd`), which Lua reads
+/// unambiguously whatever character follows.
+fn lua_quote(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\{:03}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Join an argv into a single `/bin/sh`-safe command line for Hyprland's `exec`, expanding a
@@ -295,5 +429,55 @@ mod tests {
             "My Term".into(),
         ];
         assert_eq!(shell_join(&argv), "xdg-terminal-exec --title 'My Term'");
+    }
+
+    #[test]
+    fn lua_quote_escapes_breakouts() {
+        assert_eq!(lua_quote("htop"), r#""htop""#);
+        assert_eq!(lua_quote(""), r#""""#);
+        assert_eq!(lua_quote(r#"a "b" c"#), r#""a \"b\" c""#);
+        assert_eq!(lua_quote(r"back\slash"), r#""back\\slash""#);
+        assert_eq!(lua_quote("line\nbreak"), r#""line\nbreak""#);
+        assert_eq!(lua_quote("tab\tgap"), r#""tab\tgap""#);
+        // A control char becomes a zero-padded decimal escape, unambiguous before a digit.
+        assert_eq!(lua_quote("\u{7}5"), r#""\0075""#);
+    }
+
+    #[test]
+    fn builds_lua_dispatchers() {
+        assert_eq!(
+            lua_focus_workspace("31"),
+            r#"hl.dsp.focus({ workspace = "31" })"#
+        );
+        assert_eq!(
+            lua_focus_workspace("name:DEF"),
+            r#"hl.dsp.focus({ workspace = "name:DEF" })"#
+        );
+        assert_eq!(
+            lua_close_window("0x5570a"),
+            r#"hl.dsp.window.close({ window = "address:0x5570a" })"#
+        );
+        assert_eq!(
+            lua_move_workspace_to_monitor("11", "DP-2"),
+            r#"hl.dsp.workspace.move({ workspace = "11", monitor = "DP-2" })"#
+        );
+        assert_eq!(
+            lua_move_to_workspace_silent("0xabc", "12"),
+            r#"hl.dsp.window.move({ workspace = "12", window = "address:0xabc", follow = false })"#
+        );
+    }
+
+    #[test]
+    fn builds_lua_exec_with_silent_rule() {
+        let cmd = shell_join(&["kitty".into(), "--title".into(), "My Term".into()]);
+        assert_eq!(
+            lua_exec_on_workspace("name:DEF", &cmd),
+            r#"hl.dsp.exec_cmd("kitty --title 'My Term'", { workspace = "name:DEF silent" })"#
+        );
+        // A double quote in the command stays inside the Lua string literal.
+        assert_eq!(
+            lua_exec_on_workspace("5", r#"echo "hi""#),
+            r#"hl.dsp.exec_cmd("echo \"hi\"", { workspace = "5 silent" })"#
+        );
     }
 }
