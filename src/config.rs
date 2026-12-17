@@ -124,6 +124,12 @@ pub struct Window {
     /// class (e.g. browser profiles), exactly as `desktop-layout.json` does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cmdline: Option<String>,
+    /// A regex matched against process command lines. When a workspace is parked (see
+    /// `hyprgroup park`), a process whose command line matches is sent `SIGTERM` if it is still
+    /// running after a short grace — for an app that lives on with no window after its window
+    /// closes. Matched against `/proc/<pid>/cmdline`; hyprgroup never signals its own process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<String>,
     /// Adopt any already-open matching window onto this workspace. Off for windows that cannot
     /// be told apart (terminals, editor windows), where each launch claims one fresh window.
     #[serde(default = "default_adopt")]
@@ -223,6 +229,11 @@ impl Config {
                     if let Some(pat) = &win.title {
                         regex::Regex::new(pat).with_context(|| {
                             format!("group {:?}: invalid title regex {pat:?}", group.name)
+                        })?;
+                    }
+                    if let Some(pat) = &win.process {
+                        regex::Regex::new(pat).with_context(|| {
+                            format!("group {:?}: invalid process regex {pat:?}", group.name)
                         })?;
                     }
                     if win.launch.is_empty() && win.class.is_none() {
