@@ -85,6 +85,8 @@ pub struct Report {
     pub adopted: u32,
     pub bound: u32,
     pub closed: u32,
+    /// How many stranded windows `regroup` moved back to their slots.
+    pub regrouped: u32,
     pub notes: Vec<String>,
 }
 
@@ -290,6 +292,83 @@ pub fn park(group: &Group) -> Result<Report> {
         }
     }
     log::debug!("group {:?} down: closed {}", group.name, report.closed);
+    Ok(report)
+}
+
+/// Decide which stranded windows to rescue, as `(window address, destination target)` pairs.
+///
+/// Pure, so it is tested without a compositor. A window is *stranded* when it matches a group's
+/// window spec but currently sits on a workspace that is not a configured slot of any group —
+/// the shape Hyprland leaves when it re-homes an unplugged monitor's windows onto low free ids.
+/// Such a window is scheduled to move to its spec's workspace. A window already on its slot, or on
+/// any other configured slot, is left alone; a slot whose monitor is not connected is skipped,
+/// since its windows cannot be placed until it returns. Each window is moved at most once.
+fn regroup_moves(
+    groups: &[Group],
+    monitors: &[Monitor],
+    clients: &[Client],
+) -> Result<Vec<(String, String)>> {
+    let configured: Vec<&str> = groups
+        .iter()
+        .flat_map(|g| g.workspaces.iter())
+        .map(|w| w.target.as_str())
+        .collect();
+    let mut moves = Vec::new();
+    let mut claimed: HashSet<&str> = HashSet::new();
+    for group in groups {
+        for ws in &group.workspaces {
+            // Only place onto a slot whose monitor is connected now; a slot whose monitor is gone
+            // cannot receive its windows, and regroup runs again when it returns.
+            if let Some(sel) = &ws.monitor
+                && resolve_monitor(sel, monitors).is_none()
+            {
+                continue;
+            }
+            for win in &ws.windows {
+                let matcher = Matcher::new(win)?;
+                for c in clients {
+                    if claimed.contains(c.address.as_str()) || !matcher.matches(c) {
+                        continue;
+                    }
+                    // On its slot, or on some other legitimate configured slot: leave it alone.
+                    let on_slot = configured
+                        .iter()
+                        .any(|t| same_workspace(&c.workspace.id, &c.workspace.name, t));
+                    if on_slot {
+                        continue;
+                    }
+                    moves.push((c.address.clone(), ws.target.clone()));
+                    claimed.insert(c.address.as_str());
+                }
+            }
+        }
+    }
+    Ok(moves)
+}
+
+/// Rescue windows stranded on workspaces no configured slot owns back to their slots, silently.
+///
+/// Never launches, and never touches a window already on a configured workspace — it only undoes
+/// the stranding Hyprland does when a monitor is unplugged and its windows are re-homed onto free
+/// low ids, which the compositor's own reconciliation returns as workspaces but not as windows.
+/// Meant to run from a `monitor.added` hook, after that reconciliation.
+pub fn regroup(groups: &[Group]) -> Result<Report> {
+    log::info!("regrouping stranded windows");
+    let monitors = hypr::monitors()?;
+    let clients = hypr::clients()?;
+    let moves = regroup_moves(groups, &monitors, &clients)?;
+    let mut report = Report::default();
+    for (address, target) in moves {
+        match hypr::move_to_workspace_silent(&address, &target) {
+            Ok(()) => report.regrouped += 1,
+            Err(e) => {
+                report.note(format!(
+                    "workspace {target}: could not regroup {address}: {e}"
+                ));
+            }
+        }
+    }
+    log::debug!("regroup: moved {} stranded window(s)", report.regrouped);
     Ok(report)
 }
 
@@ -592,6 +671,89 @@ mod tests {
                 name: format!("{ws_id}"),
             },
         }
+    }
+
+    fn mon(name: &str) -> Monitor {
+        Monitor {
+            id: 0,
+            name: name.into(),
+            description: String::new(),
+            make: String::new(),
+            model: String::new(),
+            serial: String::new(),
+            focused: false,
+            active_workspace: WorkspaceRef::default(),
+        }
+    }
+
+    /// A client with an explicit address, so a test can have two windows of the same class.
+    fn client_at(address: &str, class: &str, ws_id: i64) -> Client {
+        Client {
+            address: address.into(),
+            class: class.into(),
+            title: String::new(),
+            pid: 0,
+            mapped: true,
+            hidden: false,
+            floating: false,
+            workspace: WorkspaceRef {
+                id: ws_id,
+                name: ws_id.to_string(),
+            },
+        }
+    }
+
+    fn htop_group() -> Vec<Group> {
+        use crate::config::{Group, Window, Workspace};
+        vec![Group {
+            name: "Sys".into(),
+            workspaces: vec![
+                Workspace {
+                    name: Some("SYS".into()),
+                    target: "33".into(),
+                    monitor: Some("DP-1".into()),
+                    windows: vec![Window {
+                        class: Some("^htop$".into()),
+                        adopt: true,
+                        count: 1,
+                        ..Default::default()
+                    }],
+                },
+                // A second configured slot on the same monitor, with no windows of its own.
+                Workspace {
+                    target: "36".into(),
+                    monitor: Some("DP-1".into()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }]
+    }
+
+    #[test]
+    fn regroup_rescues_a_stranded_window_to_its_slot() {
+        // htop stranded on workspace 3 (no configured slot owns it); its slot is 33.
+        let moves = regroup_moves(&htop_group(), &[mon("DP-1")], &[client("htop", "", 3)]).unwrap();
+        assert_eq!(moves, vec![("0xhtop".to_string(), "33".to_string())]);
+    }
+
+    #[test]
+    fn regroup_leaves_windows_on_configured_slots() {
+        // One htop on its own slot (33), one on another legitimate configured slot (36).
+        let clients = [client_at("0x1", "htop", 33), client_at("0x2", "htop", 36)];
+        let moves = regroup_moves(&htop_group(), &[mon("DP-1")], &clients).unwrap();
+        assert!(
+            moves.is_empty(),
+            "configured-slot windows must be left alone"
+        );
+    }
+
+    #[test]
+    fn regroup_skips_slots_whose_monitor_is_absent() {
+        // DP-1 is not connected, so the stranded htop cannot be placed and is left where it is.
+        let moves =
+            regroup_moves(&htop_group(), &[mon("HDMI-A-1")], &[client("htop", "", 3)]).unwrap();
+        assert!(moves.is_empty());
     }
 
     #[test]

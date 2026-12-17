@@ -105,6 +105,10 @@ enum Cmd {
     },
     /// Re-ensure persistent groups (relaunch anything missing), or one named group.
     Ensure { name: Option<String> },
+    /// Move windows stranded on workspaces no configured slot owns back to their slots. Never
+    /// launches. Run it from a `monitor.added` hook: when a monitor is unplugged Hyprland
+    /// re-homes its windows onto low free ids, and this returns them once it is back.
+    Regroup,
     /// Print the bar-facing status once.
     Status {
         #[arg(long)]
@@ -205,6 +209,7 @@ fn run(command: Option<Cmd>) -> Result<()> {
         } => do_import(&name, file, replace),
         Cmd::Autostart { no_focus } => autostart(!no_focus),
         Cmd::Ensure { name } => ensure(name),
+        Cmd::Regroup => regroup(),
         Cmd::Status { json, waybar } => status(json, waybar),
         Cmd::Watch { no_state, stdout } => watch::run(&WatchOptions {
             write_state: !no_state,
@@ -415,6 +420,16 @@ fn ensure(name: Option<String>) -> Result<()> {
         println!("{}: launched {}, adopted {}", g.name, r.launched, r.adopted);
     }
     republish(&config);
+    Ok(())
+}
+
+fn regroup() -> Result<()> {
+    let config = Config::load()?;
+    let report = engine::regroup(&config.groups)?;
+    println!("regrouped {} stranded window(s)", report.regrouped);
+    for note in &report.notes {
+        println!("  note: {note}");
+    }
     Ok(())
 }
 
