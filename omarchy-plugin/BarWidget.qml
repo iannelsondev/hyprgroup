@@ -81,7 +81,7 @@ BarWidget {
     Column {
       id: column
       width: parent.width
-      spacing: Style.space(8)
+      spacing: Style.space(4)
 
       Text {
         textFormat: Text.PlainText
@@ -106,11 +106,37 @@ BarWidget {
       Repeater {
         model: root.groups
 
-        delegate: Rectangle {
+        // A group row, optionally preceded by a separator. `separator_before` (from the group's
+        // config, mirrored into the published state) draws a divider above the row, so a config can
+        // cluster groups into visual sections. The divider is skipped on the first row — nothing
+        // precedes it — so setting it there is harmless.
+        delegate: Column {
           id: rowItem
           required property var modelData
+          required property int index
           width: column.width
-          height: Style.space(34)
+          spacing: 0
+
+          readonly property bool showSeparator:
+            rowItem.index > 0 && rowItem.modelData.separator_before === true
+
+          Item {
+            width: parent.width
+            height: rowItem.showSeparator ? Style.space(11) : 0
+            visible: rowItem.showSeparator
+            Rectangle {
+              anchors.verticalCenter: parent.verticalCenter
+              width: parent.width
+              height: 1
+              opacity: 0.3
+              color: Qt.darker(Commons.Color.popups.text, 2.0)
+            }
+          }
+
+          Rectangle {
+          id: rowBg
+          width: parent.width
+          height: Style.space(26)
           radius: Style.spacing.labelGap
           color: rowArea.containsMouse
                  ? Style.normalFillFor(Commons.Color.popups.text, Commons.Color.accent)
@@ -166,6 +192,7 @@ BarWidget {
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
             }
+          }
           }
         }
       }

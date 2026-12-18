@@ -81,6 +81,12 @@ pub struct Group {
     /// persistent group is the desktop you always want running.
     #[serde(default, skip_serializing_if = "is_false")]
     pub persistent: bool,
+    /// Draw a separator before this group in a shell's switcher panel, to cluster groups into
+    /// visual sections. Purely presentational — it changes nothing about how the group behaves,
+    /// and a shell that does not render separators ignores it. The first group's value is moot
+    /// (nothing precedes it).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub separator_before: bool,
     #[serde(default, rename = "workspace")]
     pub workspaces: Vec<Workspace>,
 }
@@ -346,6 +352,7 @@ mod tests {
                 icon: None,
                 focus: Some("Tools".into()),
                 persistent: false,
+                separator_before: true,
                 workspaces: vec![Workspace {
                     name: Some("Tools".into()),
                     target: "33".into(),

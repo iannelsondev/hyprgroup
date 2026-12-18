@@ -118,6 +118,7 @@ pub fn import(name: &str, path: &Path) -> Result<Group> {
         icon: None,
         focus: None,
         persistent: false,
+        separator_before: false,
         workspaces,
     })
 }

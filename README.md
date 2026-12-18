@@ -195,6 +195,7 @@ name = "Work"
 description = "Mail, calendar, and the browser"
 persistent = true          # brought up at login by `autostart`
 focus = "Web"              # focus this workspace (by name or target) once up
+separator_before = true    # draw a divider before this group in a shell switcher (cluster groups)
 
   [[group.workspace]]
   name = "Mail"
