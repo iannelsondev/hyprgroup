@@ -87,8 +87,10 @@ pub struct Report {
     pub closed: u32,
     /// How many stranded windows `regroup` moved back to their slots.
     pub regrouped: u32,
-    /// How many monitors `switch` moved to the group's workspace.
+    /// How many monitors `switch` moved to the group's workspace, or desktop focus/cycle acted.
     pub focused: u32,
+    /// How many windows a desktop move relocated (0 or 1).
+    pub moved: u32,
     pub notes: Vec<String>,
 }
 
@@ -185,6 +187,101 @@ pub fn switch(group: &Group) -> Result<Report> {
         group.name,
         report.focused
     );
+    Ok(report)
+}
+
+/// The first group that owns the workspace denoted by `id`/`name` (by numeric id or named target).
+fn owning_group<'a>(groups: &'a [Group], id: i64, name: &str) -> Option<&'a Group> {
+    groups.iter().find(|g| {
+        g.workspaces
+            .iter()
+            .any(|w| same_workspace(&id, name, &w.target))
+    })
+}
+
+/// The targets of `group`'s workspaces that live on the monitor with connector `connector`, in
+/// config order. Pure, so it is unit-tested. A workspace with no `monitor`, or whose selector
+/// matches no connected output, is left out.
+fn group_desktops_on_monitor(group: &Group, connector: &str, monitors: &[Monitor]) -> Vec<String> {
+    group
+        .workspaces
+        .iter()
+        .filter_map(|w| {
+            let mon = resolve_monitor(w.monitor.as_deref()?, monitors)?;
+            (mon.name == connector).then(|| w.target.clone())
+        })
+        .collect()
+}
+
+/// Resolve the focused group's desktops on the focused monitor, with the index of the one in view.
+/// Returns an empty list when no monitor is focused, or the focused workspace belongs to no group.
+fn focused_desktops(groups: &[Group]) -> Result<(Vec<String>, Option<usize>)> {
+    let monitors = hypr::monitors()?;
+    let Some(focused) = monitors.iter().find(|m| m.focused) else {
+        return Ok((Vec::new(), None));
+    };
+    let id = focused.active_workspace.id;
+    let name = &focused.active_workspace.name;
+    let Some(group) = owning_group(groups, id, name) else {
+        return Ok((Vec::new(), None));
+    };
+    let targets = group_desktops_on_monitor(group, &focused.name, &monitors);
+    let current = targets.iter().position(|t| same_workspace(&id, name, t));
+    Ok((targets, current))
+}
+
+/// Focus the `n`-th desktop (1-indexed, config order) of the focused group on the focused monitor.
+/// Out-of-range `n`, or a focused workspace in no group, is a no-op with a note — the keybind that
+/// triggers it should never error.
+pub fn focus_desktop(groups: &[Group], n: usize) -> Result<Report> {
+    let mut report = Report::default();
+    let (targets, _) = focused_desktops(groups)?;
+    match n.checked_sub(1).and_then(|i| targets.get(i)) {
+        Some(target) => match hypr::focus_workspace(target) {
+            Ok(()) => report.focused += 1,
+            Err(e) => report.note(format!("could not focus workspace {target}: {e}")),
+        },
+        None => report.note(format!(
+            "no desktop {n} in the focused group on this monitor"
+        )),
+    }
+    Ok(report)
+}
+
+/// Move the active window to the `n`-th desktop of the focused group on the focused monitor.
+/// `follow` carries the view along; otherwise the window moves silently. Out-of-range is a no-op.
+pub fn move_to_desktop(groups: &[Group], n: usize, follow: bool) -> Result<Report> {
+    let mut report = Report::default();
+    let (targets, _) = focused_desktops(groups)?;
+    match n.checked_sub(1).and_then(|i| targets.get(i)) {
+        Some(target) => match hypr::move_active_to_workspace(target, follow) {
+            Ok(()) => report.moved += 1,
+            Err(e) => report.note(format!("could not move window to workspace {target}: {e}")),
+        },
+        None => report.note(format!(
+            "no desktop {n} in the focused group on this monitor"
+        )),
+    }
+    Ok(report)
+}
+
+/// Focus the next (`delta > 0`) or previous (`delta < 0`) desktop of the focused group on the
+/// focused monitor, wrapping. A no-op when the group has no desktops on this monitor.
+pub fn cycle_desktop(groups: &[Group], delta: i64) -> Result<Report> {
+    let mut report = Report::default();
+    let (targets, current) = focused_desktops(groups)?;
+    if targets.is_empty() {
+        report.note("no group desktops on the focused monitor to cycle".to_string());
+        return Ok(report);
+    }
+    let len = targets.len() as i64;
+    let base = current.map(|c| c as i64).unwrap_or(0);
+    let idx = (((base + delta) % len) + len) % len;
+    let target = &targets[idx as usize];
+    match hypr::focus_workspace(target) {
+        Ok(()) => report.focused += 1,
+        Err(e) => report.note(format!("could not focus workspace {target}: {e}")),
+    }
     Ok(report)
 }
 
@@ -1398,5 +1495,32 @@ mod tests {
             plan_switch(&group, &two_monitors()),
             vec![(String::new(), "90".into())]
         );
+    }
+
+    #[test]
+    fn group_desktops_on_monitor_lists_targets_in_config_order() {
+        let monitors = two_monitors();
+        let g = agentic_group("OPC");
+        // 32-inch (DP-1): TRM, CLD, CDX in config order; 52-inch (DP-2): just OPC.
+        assert_eq!(
+            group_desktops_on_monitor(&g, "DP-1", &monitors),
+            vec!["32".to_string(), "35".into(), "36".into()]
+        );
+        assert_eq!(
+            group_desktops_on_monitor(&g, "DP-2", &monitors),
+            vec!["12".to_string()]
+        );
+        // A monitor the group does not cover yields nothing.
+        assert!(group_desktops_on_monitor(&g, "DP-9", &monitors).is_empty());
+    }
+
+    #[test]
+    fn owning_group_finds_the_group_that_holds_a_workspace() {
+        let groups = vec![agentic_group("OPC")];
+        assert_eq!(
+            owning_group(&groups, 35, "35").map(|g| g.name.as_str()),
+            Some("Agentic Dev")
+        );
+        assert!(owning_group(&groups, 99, "99").is_none());
     }
 }
