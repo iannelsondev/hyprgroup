@@ -278,14 +278,17 @@ Three ways to consume it:
 
 So a bar can show named desktops rather than bare numbers, the watcher also writes
 `$XDG_RUNTIME_DIR/hyprgroup/workspaces.json` whenever the config's labels change — an ordered,
-de-duplicated list of the workspaces that have a numeric target, each with its human `name`:
+de-duplicated list of the workspaces that have a numeric target, each with its human `name` and the
+`group` that owns it:
 
 ```json
-{ "workspaces": [ { "id": 1, "name": "Mail" }, { "id": 2, "name": "Web" } ] }
+{ "workspaces": [ { "id": 1, "name": "Mail", "group": "Comms" }, { "id": 2, "name": "Web", "group": "Comms" } ] }
 ```
 
 The order is the order the workspaces appear in the config, so arranging the config arranges the
-bar. It is derived from the config alone, so it is correct even before anything is brought up.
+bar. It is derived from the config alone, so it is correct even before anything is brought up. The
+`group` lets a bar show, on each monitor, only the desktops of the group that owns the focused
+workspace there, instead of every group's desktops blended together.
 
 ## MCP server
 

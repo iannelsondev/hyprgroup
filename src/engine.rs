@@ -678,6 +678,11 @@ pub struct WorkspaceLabel {
     /// The human name to show for it, if the config gave one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The name of the group that owns this workspace. A bar uses it to show, per monitor, only
+    /// the desktops of the group that owns the focused workspace, instead of every group blended.
+    /// When an id appears in more than one group, this is the first group to claim it (matching
+    /// the name dedup above).
+    pub group: String,
 }
 
 /// The on-disk shape of the labels file: a single `workspaces` array, in bar order.
@@ -693,7 +698,8 @@ struct LabelsFile<'a> {
 /// the groups — that config order *is* the bar's display order, so arranging the config arranges
 /// the bar. A workspace id that appears in more than one group is emitted once, keeping the first
 /// occurrence's name. A workspace that launches nothing but carries a `name` still appears, so a
-/// name-only desktop is labelled on the bar.
+/// name-only desktop is labelled on the bar. Each label also carries its owning `group` (the first
+/// group to claim the id), so a bar can scope a monitor to the focused group's desktops alone.
 pub fn workspace_labels(groups: &[Group]) -> Vec<WorkspaceLabel> {
     let mut labels = Vec::new();
     let mut seen = HashSet::new();
@@ -705,6 +711,7 @@ pub fn workspace_labels(groups: &[Group]) -> Vec<WorkspaceLabel> {
                 labels.push(WorkspaceLabel {
                     id,
                     name: ws.name.clone(),
+                    group: group.name.clone(),
                 });
             }
         }
@@ -830,39 +837,49 @@ mod tests {
                 ..Default::default()
             },
         ];
-        // Config order is bar order; id 11 appears once (keeping "TER"); the `name:` target is gone.
+        // Config order is bar order; id 11 appears once (keeping "TER" and group "A"); the `name:`
+        // target is gone.
         assert_eq!(
             workspace_labels(&groups),
             vec![
                 WorkspaceLabel {
                     id: 11,
-                    name: Some("TER".into())
+                    name: Some("TER".into()),
+                    group: "A".into(),
                 },
                 WorkspaceLabel {
                     id: 13,
-                    name: Some("AI".into())
+                    name: Some("AI".into()),
+                    group: "A".into(),
                 },
                 WorkspaceLabel {
                     id: 31,
-                    name: Some("SYS".into())
+                    name: Some("SYS".into()),
+                    group: "B".into(),
                 },
             ]
         );
     }
 
     #[test]
-    fn label_json_omits_an_absent_name() {
+    fn label_json_omits_an_absent_name_but_keeps_the_group() {
         assert_eq!(
-            serde_json::to_string(&WorkspaceLabel { id: 12, name: None }).unwrap(),
-            r#"{"id":12}"#
+            serde_json::to_string(&WorkspaceLabel {
+                id: 12,
+                name: None,
+                group: "Agentic Dev".into()
+            })
+            .unwrap(),
+            r#"{"id":12,"group":"Agentic Dev"}"#
         );
         assert_eq!(
             serde_json::to_string(&WorkspaceLabel {
                 id: 12,
-                name: Some("WX".into())
+                name: Some("WX".into()),
+                group: "Agentic Dev".into()
             })
             .unwrap(),
-            r#"{"id":12,"name":"WX"}"#
+            r#"{"id":12,"name":"WX","group":"Agentic Dev"}"#
         );
     }
 
