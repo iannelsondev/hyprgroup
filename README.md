@@ -8,8 +8,9 @@
 
 **Named groups of [Hyprland](https://hyprland.org/) virtual desktops.** A *group* is a named
 arrangement of workspaces — which workspaces, on which monitors, running which apps. Bring a group
-up and its apps launch (or are adopted) onto their workspaces and the view jumps to it; take it
-down and they close.
+up and its apps launch (or are adopted) onto their workspaces; take it down and they close. Once a
+group is up, **switch** to it and the view jumps to its desktops on every monitor at once —
+instantly, launching and moving nothing, like flipping between native virtual desktops.
 
 ![How hyprgroup works: switching between two named groups swaps the whole workspace-and-app layout across monitors](assets/demo.gif)
 
@@ -31,6 +32,11 @@ like, `capture` it as a group, and recall it any time.
 - **Group** — a named set of workspaces (e.g. *Work*). Has an optional description, icon, a
   workspace to focus when it comes up, and a `persistent` flag (brought up at login, relaunched by
   `ensure`, and left alone by a bulk teardown).
+- **Up/down vs switch** — `up` and `down` decide whether a group's windows *exist*: `up` launches
+  and adopts them, `down` closes them. `switch` just moves the *view* to an already-up group,
+  showing its workspace on every monitor at once. The common setup is to bring groups up once (at
+  login, via `autostart` + `persistent`) and then `switch` between them — the switch never relaunches
+  or rearranges anything, so it is instant and leaves your windows exactly as you left them.
 - **Workspace** — one Hyprland workspace in a group: a `target` (a numeric id like `"3"` or a named
   workspace in Hyprland's `name:` form), an optional `monitor` to bind it to, and the windows that
   belong on it.
@@ -111,6 +117,7 @@ Run with no arguments to list the groups and their live state. Everything else i
 | `hyprgroup show NAME` | Print a group's definition (TOML) and status |
 | `hyprgroup up NAME [--no-focus]` | Bring a group up: launch/adopt its windows, bind monitors, focus it |
 | `hyprgroup down NAME` | Take a group down: close the windows it owns |
+| `hyprgroup switch NAME` | Switch to a group: show its workspace on every monitor at once, instantly — pure focus, launching/moving/closing nothing |
 | `hyprgroup toggle NAME [--no-focus]` | Up if it is down, down if it is up |
 | `hyprgroup regroup` | Move windows stranded on workspaces no configured slot owns back to their slots — for a `monitor.added` hook, after a monitor returns |
 | `hyprgroup park [--session ID] NAMES…` | Suspend the named desktops: close their windows (and `SIGTERM` a window-less `process` after a grace), remembering what ran |
@@ -136,6 +143,9 @@ hyprgroup capture "Work"
 
 # Later, bring it back (launching/adopting its apps onto their workspaces):
 hyprgroup up "Work"
+
+# Move between groups that are already up — instant, on every monitor:
+hyprgroup switch "Work"
 
 # Flip it off, or toggle from a keybind:
 hyprgroup toggle "Work"
@@ -330,6 +340,7 @@ Point an MCP client at the binary:
 | `activate_group` | `name`, `focus?` | Bring a group up |
 | `park_group` | `name` | Take a group down |
 | `toggle_group` | `name`, `focus?` | Up if down, down if up |
+| `switch_group` | `name` | Switch to a group: show its workspace on every monitor at once, instantly (pure focus) |
 | `focus_workspace` | `workspace` | Focus a workspace by id or name |
 | `move_window` | `address`\|`class`\|`pid`; `to_workspace`\|(`group`+`workspace`); `remember?` | Move one open window to a workspace; with `remember=true` also add it to that group's workspace |
 

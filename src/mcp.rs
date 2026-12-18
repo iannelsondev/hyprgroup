@@ -99,8 +99,8 @@ fn handle_line(line: &str) -> Option<Value> {
                     Read the desktop with list_monitors/list_workspaces/list_clients/status; \
                     manage groups with list_groups/get_group/create_group/update_group/\
                     delete_group/add_workspace/remove_workspace/reorder_groups; act with \
-                    activate_group/park_group/toggle_group/capture_group/import_login_layout/\
-                    move_window/focus_workspace.",
+                    activate_group/park_group/toggle_group/switch_group/capture_group/\
+                    import_login_layout/move_window/focus_workspace.",
             }),
         )),
         "ping" => Some(ok(id, json!({}))),
@@ -238,6 +238,13 @@ fn run_tool(name: &str, args: &Value) -> Result<Value> {
             let mut j = report_json(&report);
             j["action"] = json!(action);
             Ok(j)
+        }
+        "switch_group" => {
+            let config = Config::load()?;
+            let group = require_group(&config, arg_str(args, "name")?)?.clone();
+            let report = engine::switch(&group)?;
+            republish(&config);
+            Ok(report_json(&report))
         }
         "focus_workspace" => {
             crate::hypr::focus_workspace(arg_str(args, "workspace")?)?;
@@ -507,6 +514,7 @@ fn report_json(report: &engine::Report) -> Value {
         "adopted": report.adopted,
         "bound": report.bound,
         "closed": report.closed,
+        "focused": report.focused,
         "notes": report.notes,
     })
 }
@@ -591,6 +599,12 @@ fn tool_list() -> Vec<Value> {
             "toggle_group",
             "Activate the group if it is down, park it if it is up.",
             json!({ "name": s(), "focus": b() }),
+            &["name"],
+        ),
+        tool(
+            "switch_group",
+            "Switch to a group: show its workspace on every monitor at once, instantly. Pure focus — launches, moves and closes nothing; use it to move between groups that are already up.",
+            json!({ "name": s() }),
             &["name"],
         ),
         tool(

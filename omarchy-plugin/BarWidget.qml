@@ -122,7 +122,7 @@ BarWidget {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: {
-              root.cli("toggle " + root.shq(rowItem.modelData.name))
+              root.cli("switch " + root.shq(rowItem.modelData.name))
               root.close()
             }
           }
@@ -133,11 +133,13 @@ BarWidget {
             anchors.rightMargin: Style.space(10)
             spacing: Style.space(8)
 
+            // ● marks the group you are currently on (focused), so the switcher reads as "where am
+            // I"; the count on the right still shows how many of each group's windows are up.
             Text {
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
-              text: rowItem.modelData.active ? "●" : "○"
-              color: rowItem.modelData.active
+              text: rowItem.modelData.name === root.focusedGroup ? "●" : "○"
+              color: rowItem.modelData.name === root.focusedGroup
                      ? Commons.Color.accent
                      : Qt.darker(Commons.Color.popups.text, 1.5)
               font.family: Style.font.family
@@ -180,7 +182,7 @@ BarWidget {
         width: parent.width
         wrapMode: Text.WordWrap
         textFormat: Text.PlainText
-        text: "Click a group to bring it up or down. Right-click the bar icon for the picker. Capture, delete and edit with the CLI."
+        text: "Click a group to switch to it — instantly, on every monitor. Right-click the bar icon for the picker. Bring groups up or down, capture, delete and edit with the CLI."
         color: Qt.darker(Commons.Color.popups.text, 1.4)
         font.family: Style.font.family
         font.pixelSize: Style.font.caption

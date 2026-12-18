@@ -61,6 +61,11 @@ enum Cmd {
     },
     /// Take a group down: close the windows it owns.
     Down { name: String },
+    /// Switch to a group: show its workspace on every monitor, instantly. Pure focus — it launches,
+    /// moves and closes nothing, so a group brought up once (at startup) just comes to the front on
+    /// every monitor, like switching native virtual desktops. Use this to move between groups;
+    /// `up`/`down` manage whether a group's windows exist at all.
+    Switch { name: String },
     /// Bring a group up if it is down, take it down if it is up.
     Toggle {
         name: String,
@@ -208,6 +213,7 @@ fn run(command: Option<Cmd>) -> Result<()> {
         Cmd::Show { name } => show(&name),
         Cmd::Up { name, no_focus } => up(&name, !no_focus),
         Cmd::Down { name } => down(&name),
+        Cmd::Switch { name } => switch(&name),
         Cmd::Toggle { name, no_focus } => toggle(&name, !no_focus),
         Cmd::Capture {
             name,
@@ -322,6 +328,20 @@ fn down(name: &str) -> Result<()> {
     let report = engine::park(group)?;
     republish(&config);
     println!("{name}: closed {} window(s)", report.closed);
+    Ok(())
+}
+
+fn switch(name: &str) -> Result<()> {
+    let config = Config::load()?;
+    let group = config
+        .group(name)
+        .with_context(|| format!("no group named {name:?}"))?;
+    let report = engine::switch(group)?;
+    republish(&config);
+    println!("{name}: switched ({} monitor(s))", report.focused);
+    for note in &report.notes {
+        println!("  note: {note}");
+    }
     Ok(())
 }
 
