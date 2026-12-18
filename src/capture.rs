@@ -92,6 +92,7 @@ pub fn capture(name: &str, opts: &CaptureOptions) -> Result<Group> {
         icon: None,
         focus: None,
         persistent: false,
+        separator_before: false,
         workspaces: out,
     })
 }

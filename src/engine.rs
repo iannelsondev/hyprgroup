@@ -767,6 +767,9 @@ pub struct GroupStatus {
     pub windows_expected: usize,
     /// True when the group looks fully up: it expects windows and at least that many are open.
     pub active: bool,
+    /// Mirror of the group's `separator_before`: a shell switcher draws a divider before this
+    /// group's row to cluster groups into sections. Presentational only.
+    pub separator_before: bool,
 }
 
 /// The whole live picture a bar needs in one object: what is focused and the state of every
@@ -950,6 +953,7 @@ fn group_status(
         windows_present,
         windows_expected,
         active: windows_expected > 0 && satisfied,
+        separator_before: group.separator_before,
     })
 }
 
