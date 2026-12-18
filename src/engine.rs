@@ -87,6 +87,8 @@ pub struct Report {
     pub closed: u32,
     /// How many stranded windows `regroup` moved back to their slots.
     pub regrouped: u32,
+    /// How many monitors `switch` moved to the group's workspace.
+    pub focused: u32,
     pub notes: Vec<String>,
 }
 
@@ -110,6 +112,80 @@ fn focus_target(group: &Group) -> Option<String> {
         return Some(focus.clone());
     }
     group.workspaces.first().map(|w| w.target.clone())
+}
+
+/// Plan which workspace to focus on each monitor to switch to `group`, and the order to focus them.
+///
+/// A group spans monitors; this picks one target per monitor it covers — the group's focus
+/// workspace if it sits on that monitor, else the first of the group's workspaces on it (config
+/// order) — and returns `(connector, target)` pairs. The focus workspace's monitor is placed last,
+/// so focusing the list in order lands the cursor there. A workspace whose `monitor` selector
+/// matches no connected output is skipped; if none resolve, the group's focus target is returned
+/// alone, so a single-monitor group still switches. Pure: it reads only the group and the monitor
+/// list, so it is unit-tested.
+fn plan_switch(group: &Group, monitors: &[Monitor]) -> Vec<(String, String)> {
+    let focus_tgt = focus_target(group);
+    let mut chosen: Vec<(String, String)> = Vec::new();
+    for ws in &group.workspaces {
+        let Some(sel) = &ws.monitor else { continue };
+        let Some(mon) = resolve_monitor(sel, monitors) else {
+            continue;
+        };
+        let is_focus = focus_tgt.as_deref() == Some(ws.target.as_str());
+        if let Some(slot) = chosen.iter_mut().find(|(c, _)| c == &mon.name) {
+            if is_focus {
+                slot.1 = ws.target.clone();
+            }
+        } else {
+            chosen.push((mon.name.clone(), ws.target.clone()));
+        }
+    }
+    // Focus the group's focus-workspace monitor last, so the cursor ends there.
+    if let Some(ft) = &focus_tgt
+        && let Some(pos) = chosen.iter().position(|(_, t)| t == ft)
+    {
+        let item = chosen.remove(pos);
+        chosen.push(item);
+    }
+    // No workspace pinned to a connected monitor: still switch to the single focus target.
+    if chosen.is_empty()
+        && let Some(ft) = focus_tgt
+    {
+        chosen.push((String::new(), ft));
+    }
+    chosen
+}
+
+/// Switch to a group: show its workspace on every monitor it covers, instantly.
+///
+/// Pure focus — it launches nothing, moves nothing and closes nothing, so a group whose apps are
+/// already up (brought up once at startup) simply comes to the front on every monitor, like
+/// switching native virtual desktops. Reaching the compositor to list monitors is required; each
+/// per-monitor focus is best-effort, and a failure is recorded in the report's notes.
+pub fn switch(group: &Group) -> Result<Report> {
+    log::info!("switching to group {:?}", group.name);
+    let mut report = Report::default();
+    let monitors = hypr::monitors()?;
+    let plan = plan_switch(group, &monitors);
+    if plan.is_empty() {
+        report.note(format!(
+            "group {:?} has no workspace on a connected monitor to switch to",
+            group.name
+        ));
+        return Ok(report);
+    }
+    for (_, target) in &plan {
+        match hypr::focus_workspace(target) {
+            Ok(()) => report.focused += 1,
+            Err(e) => report.note(format!("could not focus workspace {target}: {e}")),
+        }
+    }
+    log::debug!(
+        "switched to {:?}: focused {} monitor(s)",
+        group.name,
+        report.focused
+    );
+    Ok(report)
 }
 
 /// Bring a group up: adopt and launch its windows, bind its workspaces to their monitors, then
@@ -1234,5 +1310,93 @@ mod tests {
         assert_eq!(resolve_monitor("U3219Q", &monitors).unwrap().name, "DP-1");
         assert_eq!(resolve_monitor("U5226KW", &monitors).unwrap().name, "DP-2");
         assert!(resolve_monitor("nope", &monitors).is_none());
+    }
+
+    fn two_monitors() -> Vec<Monitor> {
+        vec![
+            Monitor {
+                id: 0,
+                name: "DP-1".into(),
+                description: "Dell U3219Q".into(),
+                make: "Dell".into(),
+                model: "U3219Q".into(),
+                serial: String::new(),
+                focused: true,
+                active_workspace: WorkspaceRef::default(),
+            },
+            Monitor {
+                id: 1,
+                name: "DP-2".into(),
+                description: "Dell U5226KW".into(),
+                make: "Dell".into(),
+                model: "U5226KW".into(),
+                serial: String::new(),
+                focused: false,
+                active_workspace: WorkspaceRef::default(),
+            },
+        ]
+    }
+
+    // Agentic Dev: OPC on the 52-inch (U5226KW/DP-2); TRM, CLD, CDX on the 32-inch (U3219Q/DP-1).
+    fn agentic_group(focus: &str) -> Group {
+        let wsm = |name: &str, target: &str, mon: &str| crate::config::Workspace {
+            name: Some(name.into()),
+            target: target.into(),
+            monitor: Some(mon.into()),
+            ..Default::default()
+        };
+        Group {
+            name: "Agentic Dev".into(),
+            focus: Some(focus.into()),
+            workspaces: vec![
+                wsm("OPC", "12", "U5226KW"),
+                wsm("TRM", "32", "U3219Q"),
+                wsm("CLD", "35", "U3219Q"),
+                wsm("CDX", "36", "U3219Q"),
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn plan_switch_one_target_per_monitor_focus_monitor_last() {
+        let monitors = two_monitors();
+        // One target per monitor: OPC on the 52-inch, the first (TRM) on the 32-inch. The focus
+        // workspace's monitor (52-inch) is focused last, so the cursor lands there.
+        assert_eq!(
+            plan_switch(&agentic_group("OPC"), &monitors),
+            vec![("DP-1".into(), "32".into()), ("DP-2".into(), "12".into()),]
+        );
+    }
+
+    #[test]
+    fn plan_switch_focus_workspace_wins_on_its_monitor() {
+        let monitors = two_monitors();
+        // Focus = CLD (on the 32-inch): CLD wins over TRM for that monitor, and its monitor is last.
+        assert_eq!(
+            plan_switch(&agentic_group("CLD"), &monitors),
+            vec![("DP-2".into(), "12".into()), ("DP-1".into(), "35".into()),]
+        );
+    }
+
+    #[test]
+    fn plan_switch_skips_unconnected_monitors_and_falls_back_to_focus_target() {
+        // A group pinned only to a monitor that is not connected yields the focus target alone, so
+        // a single-monitor switch still happens.
+        let group = Group {
+            name: "Elsewhere".into(),
+            focus: Some("X".into()),
+            workspaces: vec![crate::config::Workspace {
+                name: Some("X".into()),
+                target: "90".into(),
+                monitor: Some("NOPE".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            plan_switch(&group, &two_monitors()),
+            vec![(String::new(), "90".into())]
+        );
     }
 }

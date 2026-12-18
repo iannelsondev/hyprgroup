@@ -1,8 +1,9 @@
 # hyprgroup bar widget
 
 An [omarchy-shell](https://github.com/basecamp/omarchy) (Quickshell) bar widget that shows the
-Hyprland virtual-desktop group you are currently in, and opens the hyprgroup manager when
-clicked.
+Hyprland virtual-desktop group you are currently in. Click it for a switcher panel: pick a group
+to switch to it — instantly, on every monitor (pure focus, nothing is relaunched). Right-click for
+the dmenu picker. Bring groups up or down, capture, delete and edit with the `hyprgroup` CLI.
 
 It reads `$XDG_RUNTIME_DIR/hyprgroup/state.json`, which `hyprgroup watch` (the
 `hyprgroup-watch` user service) republishes on every desktop change — so the bar never polls.

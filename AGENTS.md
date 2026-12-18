@@ -27,7 +27,7 @@ Scope is deliberately narrow. Prefer removing complexity to adding it.
 | `src/main.rs` | Crate root, module wiring |
 | `src/cli.rs` | Argument parsing (clap), command dispatch, logger init, the `menu` picker, `edit` |
 | `src/config.rs` | The group model, TOML (de)serialization, **validation**, atomic writes |
-| `src/engine.rs` | Bring groups up/down, compute status, write the state file; window matching |
+| `src/engine.rs` | Bring groups up/down, switch (focus) between them, compute status, write the state file; window matching |
 | `src/hypr.rs` | The `hyprctl` interface and shell-quoting for `exec` |
 | `src/capture.rs` | Snapshot the live desktop into a group |
 | `src/layout.rs` | Import a group from an Omarchy `desktop-layout.json` |
