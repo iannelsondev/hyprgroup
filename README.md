@@ -118,6 +118,9 @@ Run with no arguments to list the groups and their live state. Everything else i
 | `hyprgroup up NAME [--no-focus]` | Bring a group up: launch/adopt its windows, bind monitors, focus it |
 | `hyprgroup down NAME` | Take a group down: close the windows it owns |
 | `hyprgroup switch NAME` | Switch to a group: show its workspace on every monitor at once, instantly — pure focus, launching/moving/closing nothing |
+| `hyprgroup desktop N` | Focus the N-th desktop of the focused group on the focused monitor (bind to number keys) |
+| `hyprgroup desktop-move N [--no-follow]` | Move the active window to that desktop (follows unless `--no-follow`) |
+| `hyprgroup desktop-cycle next\|prev` | Focus the next/previous desktop of the focused group on this monitor, wrapping |
 | `hyprgroup toggle NAME [--no-focus]` | Up if it is down, down if it is up |
 | `hyprgroup regroup` | Move windows stranded on workspaces no configured slot owns back to their slots — for a `monitor.added` hook, after a monitor returns |
 | `hyprgroup park [--session ID] NAMES…` | Suspend the named desktops: close their windows (and `SIGTERM` a window-less `process` after a grace), remembering what ran |
@@ -158,6 +161,17 @@ Bind a key to a picker in your Hyprland config:
 
 ```ini
 bind = SUPER, G, exec, hyprgroup menu
+```
+
+Bind number keys to the focused group's desktops, so they move within the current group rather than
+to absolute workspaces:
+
+```ini
+bind = SUPER, 1, exec, hyprgroup desktop 1
+bind = SUPER, 2, exec, hyprgroup desktop 2
+# …through 9/0, plus SUPER SHIFT N → `hyprgroup desktop-move N`
+bind = SUPER, TAB, exec, hyprgroup desktop-cycle next
+bind = SUPER SHIFT, TAB, exec, hyprgroup desktop-cycle prev
 ```
 
 ## Configuration

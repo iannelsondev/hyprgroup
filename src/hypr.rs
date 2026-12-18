@@ -253,6 +253,22 @@ pub fn move_to_workspace_silent(address: &str, workspace: &str) -> Result<()> {
     }
 }
 
+/// Move the active window to `workspace`. With `follow`, the view moves there too; otherwise the
+/// window goes silently and the view stays put. Acts on the active window (no selector).
+pub fn move_active_to_workspace(workspace: &str, follow: bool) -> Result<()> {
+    match dispatch_mode() {
+        DispatchMode::Legacy => {
+            let disp = if follow {
+                "movetoworkspace"
+            } else {
+                "movetoworkspacesilent"
+            };
+            run_dispatch(&[disp, workspace])
+        }
+        DispatchMode::Lua => run_dispatch(&[&lua_move_active_to_workspace(workspace, follow)]),
+    }
+}
+
 /// Bind an existing workspace to a monitor (by connector or any monitor selector Hyprland
 /// accepts). No view change.
 pub fn move_workspace_to_monitor(workspace: &str, monitor: &str) -> Result<()> {
@@ -299,6 +315,15 @@ fn lua_move_to_workspace_silent(address: &str, workspace: &str) -> String {
         "hl.dsp.window.move({{ workspace = {}, window = {}, follow = false }})",
         lua_quote(workspace),
         lua_quote(&format!("address:{address}")),
+    )
+}
+
+/// `move_active_to_workspace` as a Lua `window.move` dispatcher with no window selector, so it
+/// moves the active window; `follow` carries the view along.
+fn lua_move_active_to_workspace(workspace: &str, follow: bool) -> String {
+    format!(
+        "hl.dsp.window.move({{ workspace = {}, follow = {follow} }})",
+        lua_quote(workspace),
     )
 }
 

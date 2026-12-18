@@ -66,6 +66,21 @@ enum Cmd {
     /// every monitor, like switching native virtual desktops. Use this to move between groups;
     /// `up`/`down` manage whether a group's windows exist at all.
     Switch { name: String },
+    /// Focus the N-th desktop (1-indexed) of the focused group on the focused monitor. Bind number
+    /// keys to this so desktop hotkeys move within the current group, not to absolute workspaces.
+    Desktop { n: usize },
+    /// Move the active window to the N-th desktop of the focused group on the focused monitor.
+    /// Follows by default; `--no-follow` moves it there silently without changing the view.
+    DesktopMove {
+        n: usize,
+        #[arg(long)]
+        no_follow: bool,
+    },
+    /// Focus the next or previous desktop of the focused group on the focused monitor, wrapping.
+    DesktopCycle {
+        #[arg(value_parser = ["next", "prev"])]
+        direction: String,
+    },
     /// Bring a group up if it is down, take it down if it is up.
     Toggle {
         name: String,
@@ -214,6 +229,9 @@ fn run(command: Option<Cmd>) -> Result<()> {
         Cmd::Up { name, no_focus } => up(&name, !no_focus),
         Cmd::Down { name } => down(&name),
         Cmd::Switch { name } => switch(&name),
+        Cmd::Desktop { n } => desktop(n),
+        Cmd::DesktopMove { n, no_follow } => desktop_move(n, !no_follow),
+        Cmd::DesktopCycle { direction } => desktop_cycle(&direction),
         Cmd::Toggle { name, no_focus } => toggle(&name, !no_focus),
         Cmd::Capture {
             name,
@@ -341,6 +359,37 @@ fn switch(name: &str) -> Result<()> {
     println!("{name}: switched ({} monitor(s))", report.focused);
     for note in &report.notes {
         println!("  note: {note}");
+    }
+    Ok(())
+}
+
+fn desktop(n: usize) -> Result<()> {
+    let config = Config::load()?;
+    let report = engine::focus_desktop(&config.groups, n)?;
+    republish(&config);
+    for note in &report.notes {
+        println!("note: {note}");
+    }
+    Ok(())
+}
+
+fn desktop_move(n: usize, follow: bool) -> Result<()> {
+    let config = Config::load()?;
+    let report = engine::move_to_desktop(&config.groups, n, follow)?;
+    republish(&config);
+    for note in &report.notes {
+        println!("note: {note}");
+    }
+    Ok(())
+}
+
+fn desktop_cycle(direction: &str) -> Result<()> {
+    let config = Config::load()?;
+    let delta = if direction == "prev" { -1 } else { 1 };
+    let report = engine::cycle_desktop(&config.groups, delta)?;
+    republish(&config);
+    for note in &report.notes {
+        println!("note: {note}");
     }
     Ok(())
 }
