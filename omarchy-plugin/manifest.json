@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "hyprgroup",
   "name": "Hyprgroup",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "author": "hyprgroup contributors",
   "description": "Shows the focused Hyprland virtual-desktop group in the bar; click for a switcher panel, right-click for the picker.",
   "kinds": ["bar-widget"],
